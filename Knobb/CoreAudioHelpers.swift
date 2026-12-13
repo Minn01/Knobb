@@ -3,10 +3,10 @@ import Darwin
 import os
 
 /// Small Core Audio wrappers that return Swift values and log `OSStatus` errors instead of crashing.
-enum AudioHelper {
+nonisolated enum AudioHelper {
     static let log = Logger(subsystem: "com.knobb.Knobb", category: "coreaudio")
 
-    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector,
                                    mScope: kAudioObjectPropertyScopeGlobal,
                                    mElement: kAudioObjectPropertyElementMain)

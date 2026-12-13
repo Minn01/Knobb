@@ -11,7 +11,7 @@ final class AppVolumeStore {
     private static let log = Logger(subsystem: "com.knobb.Knobb", category: "store")
 
     /// Apps making sound right now, from the audio monitor (or fake data in previews).
-    var playing: [AppAudioItem]
+    var playing: [AppAudioItem] { didSet { tapManager?.sync() } }
 
     /// Playing apps, plus pinned apps that are not playing (shown dimmed). Pinned apps sort first in `visibleApps`.
     var apps: [AppAudioItem] {
@@ -21,20 +21,34 @@ final class AppVolumeStore {
     }
 
     @ObservationIgnored private let monitor: AudioProcessMonitor?
+    @ObservationIgnored private var tapManager: TapManager?
     @ObservationIgnored private var offlineCache: [String: AppAudioItem?] = [:]
 
     /// Level per bundle ID, 0...2 (1 = 100%). Missing means 100%.
-    var levels: [String: Double] { didSet { defaults.set(levels, forKey: "levels") } }
+    var levels: [String: Double] {
+        didSet {
+            defaults.set(levels, forKey: "levels")
+            tapManager?.sync()
+        }
+    }
     var pinned: Set<String> { didSet { defaults.set(Array(pinned), forKey: "pinned") } }
     var hidden: Set<String> { didSet { defaults.set(Array(hidden), forKey: "hidden") } }
     /// Muted state is session-only on purpose: a muted app should not stay silent after a relaunch.
-    var muted: Set<String> = []
+    var muted: Set<String> = [] { didSet { tapManager?.sync() } }
+
+    /// True when a tap heard nothing from a playing app, which means macOS audio access was not granted.
+    var audioAccessDenied = false
 
     /// Set by the menu bar item to ask the main window to open on a given screen.
     var requestedScreen: AppScreen?
 
     var appearance: AppearanceMode { didSet { defaults.set(appearance.rawValue, forKey: "appearance") } }
-    var keepSystemVolumeAt100: Bool { didSet { defaults.set(keepSystemVolumeAt100, forKey: "keepSystemVolumeAt100") } }
+    var keepSystemVolumeAt100: Bool {
+        didSet {
+            defaults.set(keepSystemVolumeAt100, forKey: "keepSystemVolumeAt100")
+            tapManager?.applyKeepSystemVolume()
+        }
+    }
     var showPercentages: Bool { didSet { defaults.set(showPercentages, forKey: "showPercentages") } }
     var showInMenuBar: Bool { didSet { defaults.set(showInMenuBar, forKey: "showInMenuBar") } }
     var allowBoost: Bool {
@@ -42,6 +56,7 @@ final class AppVolumeStore {
             defaults.set(allowBoost, forKey: "allowBoost")
             // Turning boost off pulls any saved level above 100% back down to 100%.
             if !allowBoost { levels = levels.mapValues { min($0, 1) } }
+            tapManager?.sync()
         }
     }
 
@@ -77,12 +92,17 @@ final class AppVolumeStore {
         pinned = (d.array(forKey: "pinned") as? [String]).map(Set.init) ?? []
         hidden = (d.array(forKey: "hidden") as? [String]).map(Set.init) ?? []
         appearance = d.string(forKey: "appearance").flatMap(AppearanceMode.init(rawValue:)) ?? .system
-        keepSystemVolumeAt100 = d.object(forKey: "keepSystemVolumeAt100") as? Bool ?? true
+        keepSystemVolumeAt100 = d.bool(forKey: "keepSystemVolumeAt100")
         showPercentages = d.bool(forKey: "showPercentages")
         showInMenuBar = d.object(forKey: "showInMenuBar") as? Bool ?? true
         allowBoost = d.bool(forKey: "allowBoost")
         launchAtLogin = SMAppService.mainApp.status == .enabled
 
+        // The tap manager exists before the monitor starts, so the first app list is not missed.
+        if monitor != nil {
+            tapManager = TapManager(store: self)
+            tapManager?.applyKeepSystemVolume()
+        }
         monitor?.onChange = { [weak self] items in self?.playing = items }
         monitor?.start()
     }

@@ -47,9 +47,10 @@ struct SettingsView: View {
                             AccentToggle(title: "Allow boost above 100%", isOn: $store.allowBoost)
                         }
                         SettingsRow(title: "Audio access",
-                                    subtitle: "Needed to adjust other apps.",
+                                    subtitle: store.audioAccessDenied ? "Not allowed. Turn it on in System Settings."
+                                                                : "Needed to adjust other apps.",
                                     showsDivider: false) {
-                            Button("Open", action: openAudioAccessSettings)
+                            Button("Open", action: AudioHelper.openAccessSettings)
                                 .buttonStyle(.plain)
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(Theme.primaryText)
@@ -81,15 +82,6 @@ struct SettingsView: View {
             .padding(.top, 12)
         }
         .padding(20)
-    }
-
-    /// Opens the System Settings audio capture list, or the Privacy & Security pane if that link fails.
-    private func openAudioAccessSettings() {
-        let audio = "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture"
-        let privacy = "x-apple.systempreferences:com.apple.preference.security?Privacy"
-        for string in [audio, privacy] {
-            if let url = URL(string: string), NSWorkspace.shared.open(url) { return }
-        }
     }
 }
 

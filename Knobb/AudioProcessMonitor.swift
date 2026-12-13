@@ -11,6 +11,11 @@ final class AudioProcessMonitor {
     /// One "is running output" listener per audio process object.
     private var outputListeners: [AudioObjectID: AudioObjectPropertyListenerBlock] = [:]
     private let ownPID = ProcessInfo.processInfo.processIdentifier
+    /// Re-checks once a second. Core Audio's change notifications can arrive before the new value
+    /// is readable (or not at all), so this keeps the list correct if one is missed.
+    private var pollTimer: Timer?
+    /// What was last reported, so an unchanged list doesn't re-trigger the UI and taps.
+    private var lastReported: [String] = []
 
     func start() {
         guard listListener == nil else { return }
@@ -19,10 +24,15 @@ final class AudioProcessMonitor {
         AudioHelper.addListener(AudioObjectID(kAudioObjectSystemObject),
                               selector: AudioHelper.processListSelector,
                               block: block)
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
         refresh()
     }
 
     func stop() {
+        pollTimer?.invalidate()
+        pollTimer = nil
         if let listListener {
             AudioHelper.removeListener(AudioObjectID(kAudioObjectSystemObject),
                                      selector: AudioHelper.processListSelector,
@@ -57,6 +67,9 @@ final class AudioProcessMonitor {
         let items = groups.values.sorted {
             $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
+        let signature = items.map { "\($0.id):\($0.processObjectIDs.sorted())" }
+        guard signature != lastReported else { return }
+        lastReported = signature
         onChange?(items)
     }
 

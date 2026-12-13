@@ -27,11 +27,10 @@ struct ContentView: View {
                     .transition(.move(edge: .trailing))
             }
         }
-        // Leaves room for the traffic-light buttons, since the title bar is hidden.
-        .padding(.top, 24)
+        // The content keeps to the safe area, so the hidden title bar region (traffic lights)
+        // stays clear and is counted in the window size. Only the background runs under it.
         .frame(width: 360, height: 560)
-        .background(Theme.background)
-        .ignoresSafeArea()
+        .background(Theme.background.ignoresSafeArea())
         .animation(.easeInOut(duration: 0.25), value: screen)
         .preferredColorScheme(store.appearance.colorScheme)
         .onAppear(perform: showRequestedScreen)

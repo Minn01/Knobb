@@ -22,6 +22,11 @@ struct AppVolumeView: View {
                 .foregroundStyle(Theme.secondaryText)
                 .padding(.top, 2)
 
+            if store.audioAccessDenied {
+                AccessNotice()
+                    .padding(.top, 14)
+            }
+
             if store.apps.isEmpty {
                 EmptyAppsView()
             } else {
@@ -70,6 +75,31 @@ struct AppVolumeView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Hidden apps, \(store.hiddenApps.count)")
+    }
+}
+
+/// Shown when macOS audio access seems to be off.
+private struct AccessNotice: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle")
+                .foregroundStyle(Theme.accent)
+            Text("Audio access needed")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.primaryText)
+            Spacer()
+            Button("Open", action: AudioHelper.openAccessSettings)
+                .buttonStyle(.plain)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.primaryText)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Theme.segmentBackground, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
+                .accessibilityLabel("Open audio access settings")
+        }
+        .padding(12)
+        .background(Theme.circleButton, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
