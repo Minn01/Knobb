@@ -30,7 +30,9 @@ enum HelpContent {
         Question(question: "An app is missing from the list",
                  answer: "Knobb only lists apps that are making sound right now. Start playing something in the app, and it will appear."),
         Question(question: "Why can't I change the volume on my monitor or speaker?",
-                 answer: "Some outputs, such as certain HDMI monitors and USB speakers, don't have a software volume control. \"Keep system volume at 100%\" won't work on those, but the app sliders still do.")
+                 answer: "Some outputs, such as certain HDMI monitors and USB speakers, don't have a software volume control. \"Keep system volume at 100%\" won't work on those, but the app sliders still do."),
+        Question(question: "Why can people on my call hear my music?",
+                 answer: "Knobb can send music to your speakers and the call to your headphones, but your microphone still hears the room. Turn the music down, or use your call app's noise suppression.")
     ]
 
     static let footerRight = "No drivers. No installer."

@@ -3,6 +3,7 @@ import SwiftUI
 /// Help screen: intro, how it works, and an accordion of questions.
 struct HelpView: View {
     var onBack: () -> Void
+    var onShowWelcome: () -> Void
 
     /// Index of the open question (one at a time, first open by default).
     @State private var openIndex: Int? = 0
@@ -63,6 +64,9 @@ struct HelpView: View {
             }
             .scrollIndicators(.hidden)
 
+            PillButton(title: "Show welcome again", action: onShowWelcome)
+                .padding(.top, 12)
+
             HStack {
                 Text(HelpContent.versionText)
                 Spacer()
@@ -121,7 +125,7 @@ private struct QuestionRow: View {
 }
 
 #Preview {
-    HelpView {}
+    HelpView(onBack: {}, onShowWelcome: {})
         .frame(width: 360, height: 560)
         .background(Theme.background)
 }

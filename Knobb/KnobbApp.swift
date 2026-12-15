@@ -18,11 +18,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
+        .commands { KnobbCommands(store: store) }
 
         // Plain native volume controls in the menu bar.
         MenuBarExtra("Knobb", systemImage: "dial.medium", isInserted: Bindable(store).showInMenuBar) {
             MenuBarView(store: store)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+/// Cmd+, opens Settings in the main window. (Cmd+W is the standard Close command for the window.)
+struct KnobbCommands: Commands {
+    var store: AppVolumeStore
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") {
+                store.requestedScreen = .settings
+                openWindow(id: "main")
+                NSApplication.shared.activate()
+            }
+            .keyboardShortcut(",", modifiers: .command)
+        }
     }
 }

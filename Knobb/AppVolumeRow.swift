@@ -7,6 +7,9 @@ struct AppVolumeRow: View {
     /// Hidden apps are shown dimmed, with a "Show this app" menu.
     var isHiddenRow = false
 
+    /// True while the percentage is being typed in. Clicking the number starts it.
+    @State private var isEditingPercent = false
+
     private var isMuted: Bool { store.muted.contains(app.id) }
     private var isPinned: Bool { store.pinned.contains(app.id) }
 
@@ -24,9 +27,21 @@ struct AppVolumeRow: View {
                         .foregroundStyle(Theme.secondaryText)
                         .accessibilityLabel("Pinned")
                 }
+                if let uid = store.outputs[app.id] {
+                    let info = store.outputInfo(for: uid)
+                    Image(systemName: info.symbol)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.secondaryText)
+                        .help(info.name)
+                        .accessibilityLabel("Plays on \(info.name)")
+                }
                 Spacer(minLength: 0)
             }
             .frame(width: 98, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { app.bringToFront() }
+            .help("Show \(app.name)")
+            .accessibilityAction(named: "Show \(app.name)") { app.bringToFront() }
 
             Rectangle()
                 .fill(Theme.divider)
@@ -38,12 +53,7 @@ struct AppVolumeRow: View {
                          label: "\(app.name) volume")
                 .opacity(isMuted ? 0.4 : 1)
 
-            if store.showPercentages {
-                Text("\(Int((store.level(for: app.id) * 100).rounded()))%")
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(Theme.secondaryText)
-                    .frame(width: 36, alignment: .trailing)
-            }
+            if store.showPercentages { percentage }
 
             Button {
                 store.toggleMute(app.id)
@@ -56,7 +66,7 @@ struct AppVolumeRow: View {
             .accessibilityLabel(isMuted ? "Unmute \(app.name)" : "Mute \(app.name)")
 
             Menu {
-                actions
+                outputMenu
             } label: {
                 Image(systemName: "slider.horizontal.3")
                     .foregroundStyle(Theme.secondaryText)
@@ -64,7 +74,7 @@ struct AppVolumeRow: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel("\(app.name) options")
+            .accessibilityLabel("\(app.name) output")
         }
         .font(.system(size: 13))
         .frame(height: 56)
@@ -72,7 +82,72 @@ struct AppVolumeRow: View {
         .contextMenu { actions }
     }
 
-    /// Shared by the options dropdown and the right-click menu.
+    private var percentValue: Int { Int((store.level(for: app.id) * 100).rounded()) }
+
+    /// The percentage looks like plain text. Click it to type an exact value; Return or clicking
+    /// elsewhere applies it, Esc cancels.
+    @ViewBuilder private var percentage: some View {
+        if isEditingPercent {
+            HStack(spacing: 0) {
+                InlineNameField(text: "\(percentValue)",
+                                font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular),
+                                alignment: .right,
+                                onCommit: commitPercent,
+                                onCancel: { isEditingPercent = false })
+                    .frame(width: 26, height: 18)
+                Text("%")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .frame(width: 36, alignment: .trailing)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.accent).frame(height: 1) }
+        } else {
+            Text("\(percentValue)%")
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(Theme.secondaryText)
+                .frame(width: 36, alignment: .trailing)
+                .contentShape(Rectangle())
+                .onTapGesture { isEditingPercent = true }
+                .help("Click to type a percentage")
+                .accessibilityLabel("\(app.name) volume percentage")
+                .accessibilityValue("\(percentValue) percent")
+                .accessibilityAddTraits(.isButton)
+        }
+    }
+
+    private func commitPercent(_ text: String) {
+        isEditingPercent = false
+        let digits = text.filter(\.isNumber)
+        guard let typed = Int(digits) else { return }
+        let limit = store.allowBoost ? 200 : 100
+        store.setLevel(Double(min(typed, limit)) / 100, for: app.id)
+    }
+
+    /// Output choices: Default, every connected device, and a saved device that is unplugged (disabled).
+    @ViewBuilder private var outputMenu: some View {
+        let current = store.outputs[app.id]
+        let devices = store.outputMonitor.devices
+        Button { store.setOutput(nil, for: app.id) } label: {
+            if current == nil { Label("Default (follows system)", systemImage: "checkmark") }
+            else { Text("Default (follows system)") }
+        }
+        Divider()
+        ForEach(devices) { device in
+            Button { store.setOutput(device, for: app.id) } label: {
+                if current == device.uid { Label(device.name, systemImage: "checkmark") }
+                else { Text(device.name) }
+            }
+        }
+        if let current, !devices.contains(where: { $0.uid == current }) {
+            Button {} label: {
+                Label("\(store.outputInfo(for: current).name) (not connected)",
+                      systemImage: "checkmark")
+            }
+            .disabled(true)
+        }
+    }
+
+    /// The right-click menu.
     @ViewBuilder private var actions: some View {
         if isHiddenRow {
             Button("Show this app") { store.unhide(app.id) }

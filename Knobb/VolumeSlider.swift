@@ -10,6 +10,7 @@ struct VolumeSlider: View {
     var label: String = "Volume"
 
     @State private var isSnapped = false
+    @FocusState private var isFocused: Bool
 
     private let thumbSize: CGFloat = 14
     private let snapRange = 0.03
@@ -48,6 +49,7 @@ struct VolumeSlider: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { drag in
+                        isFocused = true
                         let ratio = (drag.location.x - thumbSize / 2) / usable
                         var raw = min(max(Double(ratio) * maxValue, 0), maxValue)
                         if abs(raw - 1) <= snapRange {
@@ -65,6 +67,12 @@ struct VolumeSlider: View {
             )
         }
         .frame(height: 20)
+        // A clicked slider takes the keyboard focus: left/right arrows move it in 5% steps.
+        .focusable()
+        .focused($isFocused)
+        .focusEffectDisabled()
+        .onKeyPress(.leftArrow) { value = VolumeStep.next(from: value, delta: -0.05, maxLevel: maxValue); return .handled }
+        .onKeyPress(.rightArrow) { value = VolumeStep.next(from: value, delta: 0.05, maxLevel: maxValue); return .handled }
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityValue("\(Int((min(max(value, 0), maxValue) * 100).rounded())) percent")

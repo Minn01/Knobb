@@ -27,7 +27,8 @@ nonisolated enum AudioHelper {
             log.error("Process list read failed: \(status)")
             return []
         }
-        return ids
+        // The list may have shrunk between the two calls; keep only what was actually returned.
+        return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
     static func pid(of object: AudioObjectID) -> pid_t? {

@@ -16,6 +16,18 @@ nonisolated extension AudioHelper {
         return device
     }
 
+    /// Knobb's own audio process object (or any process's), if it has one. Nil when there isn't one yet.
+    static func processObject(forPID pid: pid_t) -> AudioObjectID? {
+        var addr = address(kAudioHardwarePropertyTranslatePIDToProcessObject)
+        var qualifier = pid
+        var object = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr,
+                                                UInt32(MemoryLayout<pid_t>.size), &qualifier, &size, &object)
+        guard status == noErr, object != kAudioObjectUnknown else { return nil }
+        return object
+    }
+
     static func deviceUID(_ device: AudioObjectID) -> String? {
         var addr = address(kAudioDevicePropertyDeviceUID)
         var value: CFString?

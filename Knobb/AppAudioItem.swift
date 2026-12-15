@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import CoreAudio
 
 /// An app that is making sound. Per-app state (level, pinned, hidden) lives in `AppVolumeStore`.
@@ -13,4 +14,24 @@ struct AppAudioItem: Identifiable {
     /// Every process (and its Core Audio object) that belongs to this app. Needed for taps later.
     var pids: [pid_t] = []
     var processObjectIDs: [AudioObjectID] = []
+}
+
+extension AppAudioItem {
+    /// Brings the app forward if it is already running. Never launches anything, so a pinned app that
+    /// isn't running does nothing. Switching to a running app needs no permission.
+    func bringToFront() {
+        let running: NSRunningApplication?
+        if let daemon = KnownAudioDaemons.match(id) {
+            // A system daemon row (e.g. FaceTime & Calls) opens the app it stands for.
+            running = NSRunningApplication.runningApplications(withBundleIdentifier: daemon.iconAppBundleID).first
+        } else if id.hasPrefix("pid."), let pid = pid_t(id.dropFirst(4)) {
+            running = NSRunningApplication(processIdentifier: pid)
+        } else {
+            running = NSRunningApplication.runningApplications(withBundleIdentifier: id).first
+        }
+        guard let running else { return }
+        if running.isHidden { running.unhide() }
+        NSApp.yieldActivation(to: running)
+        running.activate()
+    }
 }

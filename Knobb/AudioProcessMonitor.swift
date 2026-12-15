@@ -2,6 +2,54 @@ import AppKit
 import CoreAudio
 import SwiftUI
 
+/// A system audio daemon that plays sound on behalf of an app but has no app of its own.
+struct KnownAudioDaemon {
+    /// The daemon's Core Audio bundle ID. Also the storage key for its levels, mute, outputs, scenes.
+    let bundleID: String
+    let name: String
+    /// An installed app whose icon represents the daemon.
+    let iconAppBundleID: String
+    /// When this app is frontmost, the front-app shortcuts control the daemon's row.
+    let frontAppBundleID: String
+}
+
+/// Daemons Knobb shows as rows, so their audio can be controlled. Add more entries here later.
+/// Any other process that can't be mapped to an app is still dropped.
+enum KnownAudioDaemons {
+    static let all = [
+        KnownAudioDaemon(bundleID: "com.apple.avconferenced", name: "FaceTime & Calls",
+                         iconAppBundleID: "com.apple.FaceTime", frontAppBundleID: "com.apple.FaceTime")
+    ]
+
+    static func match(_ bundleID: String?) -> KnownAudioDaemon? {
+        guard let bundleID else { return nil }
+        return all.first { $0.bundleID == bundleID }
+    }
+
+    /// The daemon row to control when this app is frontmost (nil for ordinary apps).
+    static func match(frontApp bundleID: String?) -> KnownAudioDaemon? {
+        guard let bundleID else { return nil }
+        return all.first { $0.frontAppBundleID == bundleID }
+    }
+
+    private static var iconCache: [String: NSImage] = [:]
+
+    static func icon(for daemon: KnownAudioDaemon) -> NSImage? {
+        if let cached = iconCache[daemon.bundleID] { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: daemon.iconAppBundleID) else {
+            return nil
+        }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        iconCache[daemon.bundleID] = icon
+        return icon
+    }
+
+    static func item(for daemon: KnownAudioDaemon, isPlaying: Bool = true) -> AppAudioItem {
+        AppAudioItem(id: daemon.bundleID, name: daemon.name,
+                     icon: icon(for: daemon).map { Image(nsImage: $0) }, isPlaying: isPlaying)
+    }
+}
+
 /// Watches Core Audio for apps that are playing sound. Read-only: it never changes any audio.
 final class AudioProcessMonitor {
     /// Called on the main queue with the current list of playing apps, sorted by name.
@@ -54,12 +102,22 @@ final class AudioProcessMonitor {
         // Group the playing processes by the app they belong to.
         var groups: [String: AppAudioItem] = [:]
         for object in ids where AudioHelper.isRunningOutput(object) {
-            guard let pid = AudioHelper.pid(of: object), pid != ownPID,
-                  let app = owningApp(of: pid, bundleID: AudioHelper.bundleID(of: object)) else { continue }
-            let id = app.bundleIdentifier ?? "pid.\(app.processIdentifier)"
-            var item = groups[id] ?? AppAudioItem(id: id,
-                                                  name: app.localizedName ?? id,
-                                                  icon: app.icon.map { Image(nsImage: $0) })
+            guard let pid = AudioHelper.pid(of: object), pid != ownPID else { continue }
+            let bundleID = AudioHelper.bundleID(of: object)
+            let id: String
+            let base: AppAudioItem
+            if let app = owningApp(of: pid, bundleID: bundleID) {
+                id = app.bundleIdentifier ?? "pid.\(app.processIdentifier)"
+                base = AppAudioItem(id: id, name: app.localizedName ?? id,
+                                    icon: app.icon.map { Image(nsImage: $0) })
+            } else if let daemon = KnownAudioDaemons.match(bundleID) {
+                // No app owns this process, but it's a known system daemon (e.g. FaceTime calls).
+                id = daemon.bundleID
+                base = KnownAudioDaemons.item(for: daemon)
+            } else {
+                continue
+            }
+            var item = groups[id] ?? base
             item.pids.append(pid)
             item.processObjectIDs.append(object)
             groups[id] = item
@@ -76,8 +134,9 @@ final class AudioProcessMonitor {
     /// Adds listeners for new processes and removes them for processes that went away.
     private func syncListeners(with ids: [AudioObjectID]) {
         let current = Set(ids)
-        for (object, block) in outputListeners where !current.contains(object) {
-            AudioHelper.removeListener(object, selector: AudioHelper.isRunningOutputSelector, block: block)
+        // A process that left the list is already gone from Core Audio, along with its listeners.
+        // Removing them would only log "no object with given ID", so just forget them.
+        for object in outputListeners.keys where !current.contains(object) {
             outputListeners[object] = nil
         }
         for object in ids where outputListeners[object] == nil {

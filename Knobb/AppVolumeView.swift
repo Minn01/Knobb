@@ -22,8 +22,8 @@ struct AppVolumeView: View {
                 .foregroundStyle(Theme.secondaryText)
                 .padding(.top, 2)
 
-            if store.audioAccessDenied {
-                AccessNotice()
+            if store.accessChecker.showsProblem {
+                AccessNotice(checker: store.accessChecker)
                     .padding(.top, 14)
             }
 
@@ -78,28 +78,82 @@ struct AppVolumeView: View {
     }
 }
 
-/// Shown when macOS audio access seems to be off.
+/// Shown when the audio access self-test fails.
 private struct AccessNotice: View {
+    var checker: AudioAccessChecker
+    @State private var showWhy = false
+
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle")
-                .foregroundStyle(Theme.accent)
-            Text("Audio access needed")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.primaryText)
-            Spacer()
-            Button("Open", action: AudioHelper.openAccessSettings)
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.primaryText)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Theme.segmentBackground, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
-                .accessibilityLabel("Open audio access settings")
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.accent)
+                Text("Knobb can't adjust audio yet")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.primaryText)
+            }
+
+            HStack(spacing: 8) {
+                PillButton(title: "Open Settings", label: "Open audio access settings",
+                           action: AudioHelper.openAccessSettings)
+                PillButton(title: "Test again", label: "Test audio access again",
+                           showsSpinner: checker.status == .checking,
+                           isDisabled: checker.status == .checking,
+                           action: checker.test)
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { showWhy.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: showWhy ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("Why?")
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.secondaryText)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showWhy {
+                Text("macOS needs to let Knobb receive each app's sound so it can change the volume. Turn on Knobb under System Audio Recording Only. If it's already on, turn it off and on again, then press Test again.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.circleButton, in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// Small outlined button used for the access actions.
+struct PillButton: View {
+    let title: String
+    var label: String? = nil
+    var showsSpinner = false
+    var isDisabled = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if showsSpinner { ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 12, height: 12) }
+                Text(title)
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Theme.primaryText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Theme.segmentBackground, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
+            .opacity(isDisabled ? 0.5 : 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .accessibilityLabel(label ?? title)
     }
 }
 

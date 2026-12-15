@@ -7,34 +7,30 @@ import Foundation
 nonisolated struct TapState {
     var targetGain: Float
     var currentGain: Float
-    /// Set to 1 by the callback once the tap delivers a non-silent sample (measured before gain).
-    var sawSignal: UInt32 = 0
     var tapChannels: Int32 = 2
     var tapInterleaved: UInt32 = 1
 }
 
 /// One process tap for one app: tap (mutes the original) -> private aggregate device -> IOProc that
-/// copies the tap's audio to the default output, multiplied by a gain.
+/// copies the tap's audio to an output device, multiplied by a gain.
 nonisolated final class AppTap {
     let appID: String
+    /// UID of the device this tap plays to.
+    let outputUID: String
     let processObjectIDs: [AudioObjectID]
-    let createdAt = Date()
 
     private let state = UnsafeMutablePointer<TapState>.allocate(capacity: 1)
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
 
-    var hasSignal: Bool { state.pointee.sawSignal != 0 }
-
     /// Fails (and leaves nothing behind) if any step fails, so an app is never left muted without a tap.
-    init?(appID: String, name: String, processObjectIDs: [AudioObjectID], gain: Float, outputDevice: AudioObjectID) {
+    init?(appID: String, name: String, processObjectIDs: [AudioObjectID], gain: Float, outputUID: String) {
         self.appID = appID
+        self.outputUID = outputUID
         self.processObjectIDs = processObjectIDs
         // Start from 100% so the first buffers ramp smoothly to the target.
         state.initialize(to: TapState(targetGain: gain, currentGain: 1))
-
-        guard let outputUID = AudioHelper.deviceUID(outputDevice) else { return nil }
 
         let description = CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
         description.name = "Knobb – \(name)"
@@ -148,7 +144,6 @@ nonisolated final class AppTap {
         let startGain = state.pointee.currentGain
         let targetGain = state.pointee.targetGain
         let step = (targetGain - startGain) / Float(frames)
-        var signal = false
 
         // Stereo out: channel 0 and 1 get left and right. A mono tap feeds both. Extra output channels stay silent.
         let mapped = min(outChannels, max(tapChannels, 2))
@@ -166,13 +161,11 @@ nonisolated final class AppTap {
             var gain = startGain
             for f in 0..<frames {
                 let x = inBase[inOffset + f * inStride]
-                if x > 1e-6 || x < -1e-6 { signal = true }
                 outBase[outOffset + f * outStride] = softClip(x * gain)
                 gain += step
             }
         }
         state.pointee.currentGain = targetGain
-        if signal { state.pointee.sawSignal = 1 }
     }
 
     /// Leaves samples up to 0.9 alone and bends louder ones smoothly toward 1.0, so boost never exceeds full scale.

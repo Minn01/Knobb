@@ -1,10 +1,20 @@
 import SwiftUI
 import AppKit
+import KeyboardShortcuts
 
 /// Settings screen: appearance, toggles, audio access, reset.
 struct SettingsView: View {
     @Bindable var store: AppVolumeStore
     var onBack: () -> Void
+
+    private var accessSubtitle: String {
+        switch store.accessChecker.status {
+        case .notAsked: "macOS will ask the first time you move a slider."
+        case .checking: "Checking…"
+        case .works: "Working."
+        case .notWorking: "Not working. Open Settings to turn it on."
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -46,22 +56,43 @@ struct SettingsView: View {
                                     subtitle: "Adds a limiter so loud audio doesn't clip.") {
                             AccentToggle(title: "Allow boost above 100%", isOn: $store.allowBoost)
                         }
-                        SettingsRow(title: "Audio access",
-                                    subtitle: store.audioAccessDenied ? "Not allowed. Turn it on in System Settings."
-                                                                : "Needed to adjust other apps.",
-                                    showsDivider: false) {
-                            Button("Open", action: AudioHelper.openAccessSettings)
-                                .buttonStyle(.plain)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Theme.primaryText)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(Theme.segmentBackground, in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
-                                .accessibilityLabel("Open audio access settings")
+                        SettingsRow(title: "Audio access", subtitle: accessSubtitle, showsDivider: false) {
+                            HStack(spacing: 8) {
+                                PillButton(title: "Open", label: "Open audio access settings",
+                                           action: AudioHelper.openAccessSettings)
+                                PillButton(title: "Test", label: "Test audio access",
+                                           isDisabled: store.accessChecker.status == .notAsked
+                                                || store.accessChecker.status == .checking,
+                                           action: store.accessChecker.test)
+                            }
                         }
                     }
                     .padding(.top, 14)
+
+                    Text("Shortcuts")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.secondaryText)
+                        .padding(.top, 18)
+
+                    VStack(spacing: 0) {
+                        ShortcutRow(title: "Open Knobb panel", name: .openPanel)
+                        ShortcutRow(title: "Front app volume up", name: .frontAppVolumeUp)
+                        ShortcutRow(title: "Front app volume down", name: .frontAppVolumeDown)
+                        ShortcutRow(title: "Front app mute", name: .frontAppMute,
+                                    showsDivider: !store.scenes.isEmpty)
+                        if !store.scenes.isEmpty {
+                            Text("Scenes")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.secondaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, 12)
+                            ForEach(store.scenes) { scene in
+                                ShortcutRow(title: "Switch to \(scene.name)", name: .scene(scene.id),
+                                            showsDivider: scene.id != store.scenes.last?.id)
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
                 }
             }
             .scrollIndicators(.hidden)
@@ -115,6 +146,93 @@ private struct SettingsRow<Control: View>: View {
                 Divider().overlay(Theme.divider)
             }
         }
+    }
+}
+
+/// A shortcut label with its recorder. The recorder is a native control inside the themed screen.
+private struct ShortcutRow: View {
+    let title: String
+    let name: KeyboardShortcuts.Name
+    var showsDivider = true
+
+    var body: some View {
+        SettingsRow(title: title, showsDivider: showsDivider) {
+            ShortcutField(name: name, label: title)
+        }
+    }
+}
+
+/// Flat shortcut box: the keys in bold between two thin vertical lines. Click it, then press the keys.
+/// Esc cancels, Delete clears. Replaces the rounded native recorder; storage is still KeyboardShortcuts'.
+private struct ShortcutField: View {
+    let name: KeyboardShortcuts.Name
+    let label: String
+
+    @State private var shortcut: KeyboardShortcuts.Shortcut?
+    @State private var isRecording = false
+    @State private var monitor: Any?
+
+    var body: some View {
+        Button(action: toggleRecording) {
+            Text(isRecording ? "Press keys…" : (shortcut?.description ?? "Not set"))
+                .font(.system(size: 13, design: .monospaced))
+                .foregroundStyle(shortcut == nil && !isRecording ? Theme.secondaryText : Theme.primaryText)
+                .lineLimit(1)
+                .frame(minWidth: 84)
+                .padding(.horizontal, 14)
+                .frame(height: 34)
+                .background(Theme.surface)
+                .overlay(alignment: .leading) { edge }
+                .overlay(alignment: .trailing) { edge }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(label) shortcut")
+        .accessibilityValue(shortcut?.description ?? "Not set")
+        .onAppear { shortcut = KeyboardShortcuts.getShortcut(for: name) }
+        .onDisappear(perform: stopRecording)
+    }
+
+    private var edge: some View {
+        Rectangle()
+            .fill(isRecording ? Theme.accent : Theme.primaryText.opacity(0.7))
+            .frame(width: 1)
+    }
+
+    private func toggleRecording() {
+        isRecording ? stopRecording() : startRecording()
+    }
+
+    private func startRecording() {
+        isRecording = true
+        // Pause every global shortcut so the keys being recorded don't trigger anything.
+        KeyboardShortcuts.isEnabled = false
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            switch event.keyCode {
+            case 53: // Esc
+                stopRecording()
+            case 51, 117: // Delete, forward delete
+                KeyboardShortcuts.setShortcut(nil, for: name)
+                shortcut = nil
+                stopRecording()
+            default:
+                // A shortcut needs at least one modifier, so plain typing can't be hijacked.
+                if let new = KeyboardShortcuts.Shortcut(event: event),
+                   !new.modifiers.intersection([.command, .control, .option, .shift]).isEmpty {
+                    KeyboardShortcuts.setShortcut(new, for: name)
+                    shortcut = new
+                    stopRecording()
+                }
+            }
+            return nil
+        }
+    }
+
+    private func stopRecording() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if isRecording { KeyboardShortcuts.isEnabled = true }
+        isRecording = false
     }
 }
 

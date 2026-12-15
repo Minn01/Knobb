@@ -32,6 +32,25 @@ struct MenuBarView: View {
 
             Divider()
 
+            if !store.scenes.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Scenes")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 2)
+                    ForEach(store.scenes) { scene in
+                        MenuBarButton(title: scene.name, isChecked: store.activeSceneID == scene.id) {
+                            store.applyScene(scene.id)
+                        }
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 8)
+                .padding(.bottom, 2)
+                Divider().padding(.top, 4)
+            }
+
             VStack(alignment: .leading, spacing: 0) {
                 MenuBarButton(title: "Open Knobb…") { show(nil) }
                 MenuBarButton(title: "Settings…") { show(.settings) }
@@ -58,18 +77,24 @@ private struct MenuBarRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Group {
-                if let icon = app.icon {
-                    icon.resizable().scaledToFit()
-                } else {
-                    Image(systemName: "app.dashed").foregroundStyle(.secondary)
+            // Clicking the icon or name brings a running app to the front.
+            HStack(spacing: 8) {
+                Group {
+                    if let icon = app.icon {
+                        icon.resizable().scaledToFit()
+                    } else {
+                        Image(systemName: "app.dashed").foregroundStyle(.secondary)
+                    }
                 }
-            }
-            .frame(width: 16, height: 16)
+                .frame(width: 16, height: 16)
 
-            Text(app.name)
-                .lineLimit(1)
-                .frame(width: 68, alignment: .leading)
+                Text(app.name)
+                    .lineLimit(1)
+                    .frame(width: 68, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { app.bringToFront() }
+            .help("Show \(app.name)")
 
             Slider(value: Binding(get: { store.level(for: app.id) },
                                   set: { store.setLevel($0, for: app.id) }),
@@ -101,12 +126,17 @@ private struct MenuBarRow: View {
 /// Full-width plain button with a hover highlight, like a menu item.
 private struct MenuBarButton: View {
     let title: String
+    var isChecked = false
     let action: () -> Void
     @State private var isHovering = false
 
     var body: some View {
         Button(action: action) {
-            Text(title)
+            HStack {
+                Text(title).lineLimit(1)
+                Spacer(minLength: 0)
+                if isChecked { Image(systemName: "checkmark") }
+            }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)

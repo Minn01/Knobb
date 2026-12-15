@@ -1,29 +1,45 @@
 import SwiftUI
 
 /// The screens inside the main window.
-enum AppScreen { case menu, appVolume, settings, help }
+enum AppScreen { case welcome, menu, appVolume, scenes, settings, help }
 
-/// Switches between the four screens inside the main window (360 x 560).
+/// Switches between the screens inside the main window (360 x 560).
 struct ContentView: View {
     var store: AppVolumeStore
-    @State private var screen: AppScreen = .menu
+    @State private var screen: AppScreen
+
+    init(store: AppVolumeStore) {
+        self.store = store
+        _screen = State(initialValue: store.hasSeenWelcome ? .menu : .welcome)
+    }
 
     var body: some View {
         ZStack {
             switch screen {
+            case .welcome:
+                WelcomeView(store: store) {
+                    store.hasSeenWelcome = true
+                    screen = .appVolume
+                }
+                .transition(.opacity)
             case .menu:
-                MenuView(onShowAppVolume: { screen = .appVolume },
+                MenuView(activeSceneName: store.activeScene?.name,
+                         onShowAppVolume: { screen = .appVolume },
+                         onShowScenes: { screen = .scenes },
                          onShowSettings: { screen = .settings },
                          onShowHelp: { screen = .help })
                     .transition(.move(edge: .leading))
             case .appVolume:
                 AppVolumeView(store: store) { screen = .menu }
                     .transition(.move(edge: .trailing))
+            case .scenes:
+                ScenesView(store: store) { screen = .menu }
+                    .transition(.move(edge: .trailing))
             case .settings:
                 SettingsView(store: store) { screen = .menu }
                     .transition(.move(edge: .trailing))
             case .help:
-                HelpView { screen = .menu }
+                HelpView(onBack: { screen = .menu }, onShowWelcome: { screen = .welcome })
                     .transition(.move(edge: .trailing))
             }
         }
