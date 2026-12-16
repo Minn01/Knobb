@@ -50,6 +50,24 @@ final class AppVolumeStore {
     private(set) var outputTransports: [String: Int] {
         didSet { defaults.set(outputTransports, forKey: "outputTransports") }
     }
+    /// Call boost in dB per bundle ID, only for apps that differ from the default. Not part of scenes:
+    /// it is a calibration for how much macOS lowers that app's audio during a call, not a level.
+    private(set) var callBoostOverrides: [String: Double] {
+        didSet {
+            defaults.set(callBoostOverrides, forKey: "callBoostOverrides")
+            syncTaps()
+        }
+    }
+    /// Starting guess, to be tuned by ear: macOS lowers non-voice audio during a call by an amount that
+    /// depends on the call app, so each app can be adjusted.
+    static let defaultCallBoostDB = 6.0
+    static let callBoostChoices: [Double] = [0, 3, 6, 9, 12]
+
+    func callBoostDB(for id: String) -> Double { callBoostOverrides[id] ?? Self.defaultCallBoostDB }
+    func setCallBoost(_ db: Double, for id: String) {
+        callBoostOverrides[id] = db == Self.defaultCallBoostDB ? nil : db
+    }
+
     /// Saved scenes, stored as JSON in UserDefaults.
     private(set) var scenes: [KnobbScene] {
         didSet {
@@ -63,6 +81,8 @@ final class AppVolumeStore {
         }
     }
     @ObservationIgnored var shortcuts: ShortcutController?
+    /// The Mac's volume keys, taken over while "Keep system volume at 100%" is on.
+    @ObservationIgnored var mediaKeys: MediaKeyController?
     /// The scene that was applied and not changed since. Saved, so it survives a relaunch.
     private(set) var activeSceneID: UUID? {
         didSet { defaults.set(activeSceneID?.uuidString, forKey: "activeSceneID") }
@@ -88,6 +108,8 @@ final class AppVolumeStore {
         didSet {
             defaults.set(keepSystemVolumeAt100, forKey: "keepSystemVolumeAt100")
             tapManager?.applyKeepSystemVolume()
+            // Turning it on asks for Accessibility access, which the volume keys need.
+            mediaKeys?.setEnabled(keepSystemVolumeAt100, prompt: true)
         }
     }
     var showPercentages: Bool { didSet { defaults.set(showPercentages, forKey: "showPercentages") } }
@@ -122,7 +144,11 @@ final class AppVolumeStore {
     /// The real store: apps come from Core Audio.
     static func live() -> AppVolumeStore {
         let store = AppVolumeStore(apps: [], monitor: AudioProcessMonitor())
-        store.shortcuts = ShortcutController(store: store)
+        let shortcuts = ShortcutController(store: store)
+        store.shortcuts = shortcuts
+        store.mediaKeys = MediaKeyController { [unowned shortcuts] key in shortcuts.handleVolumeKey(key) }
+        // No prompt at launch: it only asks when the user turns the setting on.
+        store.mediaKeys?.setEnabled(store.keepSystemVolumeAt100, prompt: false)
         return store
     }
 
@@ -136,6 +162,8 @@ final class AppVolumeStore {
         outputs = (d.dictionary(forKey: "outputs") as? [String: String] ?? [:]).filter { !$0.key.hasPrefix("pid.") }
         outputNames = d.dictionary(forKey: "outputNames") as? [String: String] ?? [:]
         outputTransports = d.dictionary(forKey: "outputTransports") as? [String: Int] ?? [:]
+        callBoostOverrides = (d.dictionary(forKey: "callBoostOverrides") as? [String: Double] ?? [:])
+            .filter { !$0.key.hasPrefix("pid.") }
         scenes = Self.loadScenes(from: d)
         activeSceneID = d.string(forKey: "activeSceneID").flatMap(UUID.init(uuidString:))
         pinned = Set((d.array(forKey: "pinned") as? [String] ?? []).filter { !$0.hasPrefix("pid.") })

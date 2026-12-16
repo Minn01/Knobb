@@ -67,6 +67,8 @@ struct AppVolumeRow: View {
 
             Menu {
                 outputMenu
+                Divider()
+                callBoostMenu
             } label: {
                 Image(systemName: "slider.horizontal.3")
                     .foregroundStyle(Theme.secondaryText)
@@ -74,7 +76,7 @@ struct AppVolumeRow: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel("\(app.name) output")
+            .accessibilityLabel("\(app.name) output and call boost")
         }
         .font(.system(size: 13))
         .frame(height: 56)
@@ -144,6 +146,22 @@ struct AppVolumeRow: View {
                       systemImage: "checkmark")
             }
             .disabled(true)
+        }
+    }
+
+    /// Extra gain while the app is on a call (using the microphone). macOS lowers other audio during a
+    /// call, so a tapped call would otherwise sound much quieter than its slider says.
+    @ViewBuilder private var callBoostMenu: some View {
+        let current = store.callBoostDB(for: app.id)
+        Menu("Call boost") {
+            ForEach(AppVolumeStore.callBoostChoices, id: \.self) { db in
+                Button {
+                    store.setCallBoost(db, for: app.id)
+                } label: {
+                    let text = db == 0 ? "Off" : "+\(Int(db)) dB"
+                    if db == current { Label(text, systemImage: "checkmark") } else { Text(text) }
+                }
+            }
         }
     }
 

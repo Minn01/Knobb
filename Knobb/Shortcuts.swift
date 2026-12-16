@@ -86,13 +86,64 @@ final class ShortcutController {
     }
 
     private func showHUD(for app: NSRunningApplication, target: (id: String, daemon: KnownAudioDaemon?)) {
-        let muted = store.muted.contains(target.id)
-        let level = store.level(for: target.id)
-        VolumeHUD.shared.show(icon: target.daemon.flatMap(KnownAudioDaemons.icon(for:)) ?? app.icon,
-                              title: target.daemon?.name ?? app.localizedName ?? store.appName(for: target.id),
+        showHUD(id: target.id,
+                title: target.daemon?.name ?? app.localizedName ?? store.appName(for: target.id),
+                icon: target.daemon.flatMap(KnownAudioDaemons.icon(for:)) ?? app.icon)
+    }
+
+    private func showHUD(id: String, title: String, icon: NSImage?) {
+        let muted = store.muted.contains(id)
+        let level = store.level(for: id)
+        VolumeHUD.shared.show(icon: icon,
+                              title: title,
                               level: muted ? 0 : level,
                               maxLevel: store.allowBoost ? 2 : 1,
                               valueText: muted ? "Muted" : "\(Int((level * 100).rounded()))%")
+    }
+
+    // MARK: Mac volume keys
+
+    private static let keyStep = 0.05
+
+    /// The Mac's volume keys, while "Keep system volume at 100%" is on. They control the front app if it is
+    /// making sound, otherwise the only app that is, otherwise the front app (saved for when it plays).
+    /// Returns false when there is nothing to control, so macOS keeps the key.
+    func handleVolumeKey(_ key: MediaKey) -> Bool {
+        guard store.keepSystemVolumeAt100, let target = keyTarget() else { return false }
+        switch key {
+        case .volumeUp, .volumeDown:
+            let delta = key == .volumeUp ? Self.keyStep : -Self.keyStep
+            let maxLevel = store.allowBoost ? 2.0 : 1.0
+            store.setLevel(VolumeStep.next(from: store.level(for: target.id), delta: delta, maxLevel: maxLevel),
+                           for: target.id)
+        case .mute:
+            store.toggleMute(target.id)
+        }
+        showHUD(id: target.id, title: target.title, icon: target.icon)
+        return true
+    }
+
+    private func keyTarget() -> (id: String, title: String, icon: NSImage?)? {
+        let front: (id: String, title: String, icon: NSImage?)? = frontApp.flatMap { app in
+            target(for: app).map { target in
+                (target.id,
+                 target.daemon?.name ?? app.localizedName ?? store.appName(for: target.id),
+                 target.daemon.flatMap(KnownAudioDaemons.icon(for:)) ?? app.icon)
+            }
+        }
+        if let front, store.playing.contains(where: { $0.id == front.id }) { return front }
+        if store.playing.count == 1, let only = store.playing.first {
+            return (only.id, only.name, hudIcon(for: only.id))
+        }
+        return front
+    }
+
+    private func hudIcon(for id: String) -> NSImage? {
+        if let daemon = KnownAudioDaemons.match(id) { return KnownAudioDaemons.icon(for: daemon) }
+        if id.hasPrefix("pid."), let pid = pid_t(id.dropFirst(4)) {
+            return NSRunningApplication(processIdentifier: pid)?.icon
+        }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.icon
     }
 
     /// Clicks the menu bar item. MenuExtra has no public API to open it; if the item can't be found

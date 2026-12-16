@@ -56,7 +56,7 @@ final class TapManager {
 
         for app in store.playing {
             missingSince[app.id] = nil
-            let gain = effectiveGain(app.id)
+            let gain = effectiveGain(for: app)
             if !needsTap(app.id) {
                 removeTap(app.id)
             } else if let tap = taps[app.id] {
@@ -92,13 +92,23 @@ final class TapManager {
         keeper.update(enabled: store.keepSystemVolumeAt100)
     }
 
-    private func effectiveGain(_ id: String) -> Float {
-        store.muted.contains(id) ? 0 : Float(store.level(for: id))
+    /// The slider level, plus the call boost while the app is on a call. macOS lowers non-voice audio
+    /// during a call, and Knobb's copy of the app's audio counts as non-voice, so without the boost
+    /// the first step below 100% would drop the volume far more than the slider says.
+    private func effectiveGain(for app: AppAudioItem) -> Float {
+        if store.muted.contains(app.id) { return 0 }
+        var gain = store.level(for: app.id)
+        if app.isOnCall { gain *= pow(10, store.callBoostDB(for: app.id) / 20) }
+        // The limiter in the tap handles peaks; this just keeps a boosted level times a boost sane.
+        return Float(min(gain, Self.maxGain))
     }
 
-    /// Tapped when the gain isn't 100%, or the app is routed away from Default.
+    private static let maxGain = 4.0
+
+    /// Tapped when the level isn't 100% (or the app is muted), or the app is routed away from Default.
+    /// Based on the level alone, not the call boost, so an app at 100% on a call is still left untouched.
     private func needsTap(_ id: String) -> Bool {
-        effectiveGain(id) != 1 || store.outputs[id] != nil
+        store.muted.contains(id) || store.level(for: id) != 1 || store.outputs[id] != nil
     }
 
     private static func defaultOutputUID() -> String? {
@@ -119,7 +129,7 @@ final class TapManager {
         guard !app.processObjectIDs.isEmpty,
               let uid = outputUID(for: app.id, defaultUID: Self.defaultOutputUID()) else { return nil }
         return AppTap(appID: app.id, name: app.name, processObjectIDs: app.processObjectIDs,
-                      gain: effectiveGain(app.id), outputUID: uid)
+                      gain: effectiveGain(for: app), outputUID: uid)
     }
 
     private func createTap(for app: AppAudioItem) {

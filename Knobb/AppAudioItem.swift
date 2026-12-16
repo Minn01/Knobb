@@ -14,6 +14,15 @@ struct AppAudioItem: Identifiable {
     /// Every process (and its Core Audio object) that belongs to this app. Needed for taps later.
     var pids: [pid_t] = []
     var processObjectIDs: [AudioObjectID] = []
+    /// True while any of the app's processes has the microphone open.
+    var isUsingMic = false
+}
+
+extension AppAudioItem {
+    /// A call: the app is using the microphone, or it is the FaceTime daemon. macOS lowers other
+    /// audio during a call, which includes the copy Knobb plays once it taps the app, so these
+    /// apps get a call boost.
+    var isOnCall: Bool { isUsingMic || KnownAudioDaemons.match(id) != nil }
 }
 
 extension AppAudioItem {

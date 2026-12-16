@@ -99,9 +99,14 @@ final class AudioProcessMonitor {
         let ids = AudioHelper.processObjectIDs()
         syncListeners(with: ids)
 
-        // Group the playing processes by the app they belong to.
+        // Group the playing processes by the app they belong to. A process that only has the
+        // microphone open (e.g. a browser's separate audio helper) still marks its app as on a call.
         var groups: [String: AppAudioItem] = [:]
-        for object in ids where AudioHelper.isRunningOutput(object) {
+        var micApps: Set<String> = []
+        for object in ids {
+            let isPlaying = AudioHelper.isRunningOutput(object)
+            let isRecording = AudioHelper.isRunningInput(object)
+            guard isPlaying || isRecording else { continue }
             guard let pid = AudioHelper.pid(of: object), pid != ownPID else { continue }
             let bundleID = AudioHelper.bundleID(of: object)
             let id: String
@@ -117,15 +122,19 @@ final class AudioProcessMonitor {
             } else {
                 continue
             }
+            if isRecording { micApps.insert(id) }
+            guard isPlaying else { continue }
             var item = groups[id] ?? base
             item.pids.append(pid)
             item.processObjectIDs.append(object)
             groups[id] = item
         }
+        for id in micApps where groups[id] != nil { groups[id]?.isUsingMic = true }
         let items = groups.values.sorted {
             $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
-        let signature = items.map { "\($0.id):\($0.processObjectIDs.sorted())" }
+        // The mic state is part of the signature, so starting or ending a call updates the taps.
+        let signature = items.map { "\($0.id):\($0.processObjectIDs.sorted()):\($0.isUsingMic)" }
         guard signature != lastReported else { return }
         lastReported = signature
         onChange?(items)

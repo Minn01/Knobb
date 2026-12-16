@@ -67,6 +67,19 @@ nonisolated enum AudioHelper {
         return value != 0
     }
 
+    /// True while the process has an input (microphone) stream running. A call app does.
+    static func isRunningInput(_ object: AudioObjectID) -> Bool {
+        var addr = address(kAudioProcessPropertyIsRunningInput)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        let status = AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &value)
+        guard status == noErr else {
+            log.error("IsRunningInput read failed for \(object): \(status)")
+            return false
+        }
+        return value != 0
+    }
+
     // MARK: Listeners
 
     /// Selector for the process list on the system object.

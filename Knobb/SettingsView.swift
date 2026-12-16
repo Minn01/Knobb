@@ -48,6 +48,18 @@ struct SettingsView: View {
                                     subtitle: "Use the app sliders instead of the master volume.") {
                             AccentToggle(title: "Keep system volume at 100%", isOn: $store.keepSystemVolumeAt100)
                         }
+                        if store.keepSystemVolumeAt100 {
+                            let keysActive = store.mediaKeys?.isActive == true
+                            SettingsRow(title: "Volume keys",
+                                        subtitle: keysActive
+                                            ? "The Mac's volume keys change the front app's volume."
+                                            : "Allow Knobb in Accessibility so the volume keys can change the front app's volume.") {
+                                if !keysActive {
+                                    PillButton(title: "Open", label: "Open Accessibility settings",
+                                               action: { store.mediaKeys?.requestAccessibility() })
+                                }
+                            }
+                        }
                         SettingsRow(title: "Show percentages",
                                     subtitle: "A small number next to each slider.") {
                             AccentToggle(title: "Show percentages", isOn: $store.showPercentages)
