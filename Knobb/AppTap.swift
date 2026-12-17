@@ -146,6 +146,26 @@ nonisolated final class AppTap {
         let step = (targetGain - startGain) / Float(frames)
 
         // Stereo out: channel 0 and 1 get left and right. A mono tap feeds both. Extra output channels stay silent.
+        // Mono out: average every tap channel into the single output channel instead of dropping the right one.
+        if outChannels == 1 && tapChannels > 1 {
+            guard let outData = outList[0].mData else { return }
+            let outBase = outData.assumingMemoryBound(to: Float.self)
+            let scale = 1 / Float(tapChannels)
+            var gain = startGain
+            for f in 0..<frames {
+                var sum: Float = 0
+                for ch in 0..<tapChannels {
+                    guard let inData = inList[inInterleaved ? inStart : inStart + ch].mData else { continue }
+                    let inBase = inData.assumingMemoryBound(to: Float.self)
+                    sum += inInterleaved ? inBase[f * tapChannels + ch] : inBase[f]
+                }
+                outBase[f] = softClip(sum * scale * gain)
+                gain += step
+            }
+            state.pointee.currentGain = targetGain
+            return
+        }
+
         let mapped = min(outChannels, max(tapChannels, 2))
         for c in 0..<mapped {
             let src = tapChannels == 1 ? 0 : min(c, tapChannels - 1)
