@@ -38,6 +38,9 @@ final class AudioAccessChecker {
     /// When access last tested fine. Quiet re-tests on app activation are skipped for a while after that.
     @ObservationIgnored private var lastSuccess: Date?
     private static let retestInterval: TimeInterval = 60
+    /// Extra tries when the launch test or a re-check fails: right after login or while the output device
+    /// is changing, one failure says nothing about access.
+    private static let quietRetries = 4
     /// Whether the test now running was started by the user / first request (as opposed to a quiet re-check).
     @ObservationIgnored private var runIsExplicit = false
     @ObservationIgnored private static let log = Logger(subsystem: "com.knobb.Knobb", category: "access")
@@ -67,7 +70,16 @@ final class AudioAccessChecker {
                 self.run(explicit: false)
             }
         }
-        if hasRequestedAudioAccess { run(explicit: false) }
+        if hasRequestedAudioAccess {
+            retriesLeft = Self.quietRetries
+            run(explicit: false)
+        }
+    }
+
+    /// The output device changed. If the last test failed, that may have been the reason: try again.
+    func outputChanged() {
+        guard status == .notWorking else { return }
+        run(explicit: false)
     }
 
     /// The first time something needs a tap: marks access as requested and runs the test.
@@ -114,6 +126,7 @@ final class AudioAccessChecker {
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(2))
                 guard let self, self.status == .works else { return }
+                self.retriesLeft = Self.quietRetries
                 self.run(explicit: true)
             }
             return
@@ -265,8 +278,13 @@ nonisolated private final class AccessProbe {
                                 "Create test aggregate"),
               AudioHelper.check(AudioDeviceCreateIOProcIDWithBlock(&ioProcID, aggregateID, nil,
                                                                    Self.makeIOBlock(state: state)),
-                                "Create test IOProc"),
-              AudioHelper.check(AudioDeviceStart(aggregateID, ioProcID), "Start test aggregate") else {
+                                "Create test IOProc") else {
+            stop()
+            return false
+        }
+        AudioHelper.disableNonTapInputs(of: aggregateID, ioProc: ioProcID,
+                                        tapStreams: state.pointee.tapInterleaved != 0 ? 1 : Int(state.pointee.tapChannels))
+        guard AudioHelper.check(AudioDeviceStart(aggregateID, ioProcID), "Start test aggregate") else {
             stop()
             return false
         }

@@ -23,9 +23,36 @@
     { "kind": "folder", "path": "Knobb", "target-membership": [ "Knobb" ] },
     {
       "kind": "group",
+      "path": "Shared",
+      "children": [
+        {
+          "path": "SafariBridge.swift",
+          "target-membership": [
+            "Knobb/compile-sources",
+            "KnobbSafari/compile-sources",
+          ],
+        },
+      ],
+    }, {
+      "kind": "group",
+      "path": "KnobbSafari",
+      "children": [
+        { "path": "SafariWebExtensionHandler.swift", "target-membership": [ "KnobbSafari/compile-sources" ] },
+        { "path": "SafariMessages.swift", "target-membership": [ "KnobbSafari/compile-sources" ] },
+        { "path": "Resources/manifest.json", "target-membership": [ "KnobbSafari/resources" ] },
+        { "path": "Resources/background.js", "target-membership": [ "KnobbSafari/resources" ] },
+        { "path": "Resources/content.js", "target-membership": [ "KnobbSafari/resources" ] },
+        { "path": "Resources/popup.html", "target-membership": [ "KnobbSafari/resources" ] },
+        { "path": "Resources/popup.css", "target-membership": [ "KnobbSafari/resources" ] },
+        { "path": "Resources/popup.js", "target-membership": [ "KnobbSafari/resources" ] },
+        { "path": "Resources/images", "target-membership": [ "KnobbSafari/resources" ] },
+      ],
+    }, {
+      "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/Knobb.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/KnobbSafari.appex", "id": "000000000000000000000130", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "Knobb/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy" } ] },
       ],
     },
   ],
@@ -35,10 +62,18 @@
       "id": "000000000000000100000000",
       "product": "Products/Knobb.app",
       "product-type": "application",
+      "dependencies": [
+        "KnobbSafari",
+      ],
       "build-phases": [
         "compile-sources",
         "frameworks",
         "resources",
+        {
+          "kind": "copy",
+          "name": "Embed Foundation Extensions",
+          "bundle-base-path": "plugins-directory",
+        },
       ],
       "package-product-members": [
         {
@@ -49,6 +84,7 @@
       ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+        "CODE_SIGN_ENTITLEMENTS": "Knobb.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
         "CURRENT_PROJECT_VERSION": "1",
         "DEVELOPMENT_TEAM": "2FP8L3NKJX",
@@ -71,6 +107,41 @@
         "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
         "SWIFT_EMIT_LOC_STRINGS": "YES",
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
+        "SWIFT_VERSION": "5.0",
+      },
+    }, {
+      "name": "KnobbSafari",
+      "id": "000000000000000200000000",
+      "product": "Products/KnobbSafari.appex",
+      "product-type": "app-extension",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "CODE_SIGN_ENTITLEMENTS": "KnobbSafari.entitlements",
+        "CODE_SIGN_STYLE": "Automatic",
+        "CURRENT_PROJECT_VERSION": "1",
+        "DEVELOPMENT_TEAM": "2FP8L3NKJX",
+        "ENABLE_APP_SANDBOX": "YES",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "KnobbSafari-Info.plist",
+        "INFOPLIST_KEY_CFBundleDisplayName": "Knobb",
+        "LD_RUNPATH_SEARCH_PATHS": [
+          "$(inherited)",
+          "@executable_path/../Frameworks",
+          "@executable_path/../../../../Frameworks",
+        ],
+        "MACOSX_DEPLOYMENT_TARGET": "14.2",
+        "MARKETING_VERSION": "0.1",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.knobb.Knobb.Safari",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SDKROOT": "macosx",
+        "SKIP_INSTALL": "YES",
+        "SUPPORTED_PLATFORMS": "macosx",
+        "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
+        "SWIFT_EMIT_LOC_STRINGS": "YES",
         "SWIFT_VERSION": "5.0",
       },
     },

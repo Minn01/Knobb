@@ -19,10 +19,21 @@ struct AppAudioItem: Identifiable {
 }
 
 extension AppAudioItem {
-    /// A call: the app is using the microphone, or it is the FaceTime daemon. macOS lowers other
-    /// audio during a call, which includes the copy Knobb plays once it taps the app, so these
-    /// apps get a call boost.
-    var isOnCall: Bool { isUsingMic || KnownAudioDaemons.match(id) != nil }
+    /// How sure Knobb is that this app is on a call (see `KnownCallApps`).
+    var callLikelihood: CallLikelihood {
+        if KnownAudioDaemons.match(id) != nil { return .certain }
+        guard isUsingMic else { return .notCall }
+        switch KnownCallApps.kind(of: id) {
+        case .callApp: return .certain
+        case .notCall: return .notCall
+        case .browser, .unknown: return .likely
+        }
+    }
+
+    /// Possibly on a call. macOS lowers other audio during a call, which includes the copy Knobb plays
+    /// once it taps the app, so these apps get a call boost. The boost measures the actual duck, so a
+    /// wrong guess here only costs a moment of the default boost before the first reading.
+    var isOnCall: Bool { callLikelihood != .notCall }
 }
 
 extension AppAudioItem {

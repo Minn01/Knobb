@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>KnobbAppGroup</key>
+	<string>$(DEVELOPMENT_TEAM).com.knobb.shared</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Knobb asks Safari which website is in front, so a scene can turn on for it. The address stays on this Mac and is never saved.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Knobb needs this to change the volume of other apps. It never records or saves audio.</string>
 </dict>

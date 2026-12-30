@@ -55,6 +55,11 @@ final class EchoMonitor {
     @ObservationIgnored private var restoreInputUID: String? {
         didSet { UserDefaults.standard.set(restoreInputUID, forKey: "echoRestoreInputUID") }
     }
+    /// UID of the microphone Knobb switched to. If the Mac is on another one by the time the call ends, the
+    /// user (or macOS) picked it since, and it is left alone.
+    @ObservationIgnored private var switchedInputUID: String? {
+        didSet { UserDefaults.standard.set(switchedInputUID, forKey: "echoSwitchedInputUID") }
+    }
     @ObservationIgnored private var switchedForApp: String?
     @ObservationIgnored private var idleSince: Date?
     private let restoreDelay: TimeInterval = 10
@@ -62,6 +67,7 @@ final class EchoMonitor {
     init(store: AppVolumeStore) {
         self.store = store
         restoreInputUID = UserDefaults.standard.string(forKey: "echoRestoreInputUID")
+        switchedInputUID = UserDefaults.standard.string(forKey: "echoSwitchedInputUID")
 
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -234,12 +240,14 @@ final class EchoMonitor {
               let output = outputDevice(for: app),
               let target = AudioHelper.inputDevice(matching: output) else { return .noMatchingMic }
 
-        // Remember what to put back, but only the first time: a second switch must not overwrite it.
-        if restoreInputUID == nil, let current = AudioHelper.defaultInputDevice(),
-           let uid = AudioHelper.deviceUID(current), uid != target.uid {
-            restoreInputUID = uid
-        }
+        let currentUID = AudioHelper.defaultInputDevice().flatMap { AudioHelper.deviceUID($0) }
         guard AudioHelper.setDefaultInputDevice(target.id) else { return .failed }
+        if let currentUID, currentUID != target.uid {
+            // Remember what to put back. A second switch by Knobb must not overwrite it, but a microphone
+            // the user picked in between does.
+            if restoreInputUID == nil || currentUID != switchedInputUID { restoreInputUID = currentUID }
+            switchedInputUID = target.uid
+        }
         switchedForApp = appID
         idleSince = nil
 
@@ -268,8 +276,14 @@ final class EchoMonitor {
 
     private func restoreInputNow() {
         guard let uid = restoreInputUID else { return }
-        if let info = AudioHelper.deviceInfo(forUID: uid) { AudioHelper.setDefaultInputDevice(info.id) }
+        let currentUID = AudioHelper.defaultInputDevice().flatMap { AudioHelper.deviceUID($0) }
+        // Nil only for a switch saved by an older version, which didn't record it.
+        let isStillKnobbs = switchedInputUID == nil || currentUID == switchedInputUID
+        if isStillKnobbs, let info = AudioHelper.deviceInfo(forUID: uid) {
+            AudioHelper.setDefaultInputDevice(info.id)
+        }
         restoreInputUID = nil
+        switchedInputUID = nil
         switchedForApp = nil
         idleSince = nil
     }

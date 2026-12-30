@@ -68,6 +68,50 @@ struct SettingsView: View {
                                     subtitle: "Adds a limiter so loud audio doesn't clip.") {
                             AccentToggle(title: "Allow boost above 100%", isOn: $store.allowBoost)
                         }
+                        SettingsRow(title: "Remember volume per output",
+                                    subtitle: "Each app keeps its own volume for speakers, headphones and other outputs.") {
+                            AccentToggle(title: "Remember volume per output", isOn: $store.rememberLevelsPerOutput)
+                        }
+                        SettingsRow(title: "Scene during calls",
+                                    subtitle: store.scenes.isEmpty
+                                        ? "Save a scene first, for example with your music at 20%."
+                                        : "Applied when a call starts, to the apps in the scene only. Everything goes back when the call ends.") {
+                            if !store.scenes.isEmpty {
+                                Picker("Scene during calls", selection: $store.callSceneID) {
+                                    Text("None").tag(UUID?.none)
+                                    ForEach(store.scenes) { scene in
+                                        Text(scene.name).tag(UUID?.some(scene.id))
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .fixedSize()
+                            }
+                        }
+                        SettingsRow(title: "Match microphone to output",
+                                    subtitle: "When an app's sound and microphone are on different devices, switch your Mac's microphone to match, then back after the call. This changes the microphone for every app that follows the Mac's setting.") {
+                            AccentToggle(title: "Match microphone to output", isOn: $store.echoAutoSwitchInput)
+                        }
+                        SettingsRow(title: "Echo warnings",
+                                    subtitle: store.echoIgnored.isEmpty
+                                        ? "Knobb warns when a call may echo."
+                                        : "Turned off for \(store.echoIgnored.count) app\(store.echoIgnored.count == 1 ? "" : "s").") {
+                            if !store.echoIgnored.isEmpty {
+                                PillButton(title: "Reset", label: "Turn echo warnings back on for every app",
+                                           action: { store.echoIgnored = [] })
+                            }
+                        }
+                        SettingsRow(title: "Safari extension",
+                                    subtitle: store.safari.isEnabled == true
+                                        ? "On. Volume per website, scenes in Safari's toolbar, and the tabs making sound."
+                                        : "Volume per website, scenes in Safari's toolbar, and the tabs making sound. Turn it on in Safari.") {
+                            PillButton(title: "Open", label: "Open Safari extension settings",
+                                       action: store.safari.openSafariSettings)
+                        }
+                        .onAppear { store.safari.checkEnabled() }
+                        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                            store.safari.checkEnabled()
+                        }
                         SettingsRow(title: "Audio access", subtitle: accessSubtitle, showsDivider: false) {
                             HStack(spacing: 8) {
                                 PillButton(title: "Open", label: "Open audio access settings",
@@ -203,6 +247,13 @@ private struct ShortcutField: View {
         .accessibilityValue(shortcut?.description ?? "Not set")
         .onAppear { shortcut = KeyboardShortcuts.getShortcut(for: name) }
         .onDisappear(perform: stopRecording)
+        // Recording pauses every Knobb shortcut, so it must not outlive the user's attention.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            stopRecording()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            stopRecording()
+        }
     }
 
     private var edge: some View {
@@ -215,7 +266,12 @@ private struct ShortcutField: View {
         isRecording ? stopRecording() : startRecording()
     }
 
+    /// Stops the field that is recording now, so only one records at a time.
+    private static var stopCurrent: (() -> Void)?
+
     private func startRecording() {
+        Self.stopCurrent?()
+        Self.stopCurrent = stopRecording
         isRecording = true
         // Pause every global shortcut so the keys being recorded don't trigger anything.
         KeyboardShortcuts.isEnabled = false
@@ -228,9 +284,15 @@ private struct ShortcutField: View {
                 shortcut = nil
                 stopRecording()
             default:
-                // A shortcut needs at least one modifier, so plain typing can't be hijacked.
+                // A shortcut needs Command, Control or Option, so typing can't be hijacked: Shift alone is
+                // just a capital letter. Function keys type nothing, so for those Shift is enough.
+                let isFunctionKey = event.specialKey.map {
+                    (NSEvent.SpecialKey.f1.rawValue...NSEvent.SpecialKey.f35.rawValue).contains($0.rawValue)
+                } ?? false
+                let allowed: NSEvent.ModifierFlags = isFunctionKey
+                    ? [.command, .control, .option, .shift] : [.command, .control, .option]
                 if let new = KeyboardShortcuts.Shortcut(event: event),
-                   !new.modifiers.intersection([.command, .control, .option, .shift]).isEmpty {
+                   !new.modifiers.isDisjoint(with: allowed) {
                     KeyboardShortcuts.setShortcut(new, for: name)
                     shortcut = new
                     stopRecording()
@@ -241,10 +303,12 @@ private struct ShortcutField: View {
     }
 
     private func stopRecording() {
+        guard isRecording else { return }
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        if isRecording { KeyboardShortcuts.isEnabled = true }
+        KeyboardShortcuts.isEnabled = true
         isRecording = false
+        Self.stopCurrent = nil
     }
 }
 

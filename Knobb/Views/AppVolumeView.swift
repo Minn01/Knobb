@@ -54,8 +54,25 @@ struct AppVolumeView: View {
                 }
                 .scrollIndicators(.hidden)
             }
+
+            if hasChanges {
+                HStack {
+                    Spacer()
+                    PillButton(title: "Reset all to default",
+                               label: "Reset every app to 100%, unmuted, default output") {
+                        withAnimation { store.resetAll() }
+                    }
+                    Spacer()
+                }
+                .padding(.top, 12)
+            }
         }
         .padding(20)
+    }
+
+    /// True when any app is off 100%, muted or routed away from Default, i.e. when Knobb is touching it.
+    private var hasChanges: Bool {
+        store.levels.values.contains { $0 != 1 } || !store.muted.isEmpty || !store.outputs.isEmpty
     }
 
     private var hiddenHeader: some View {
@@ -185,19 +202,21 @@ struct EmptyAppsView: View {
 
 /// "← Menu" link shared by sub-screens.
 struct BackButton: View {
+    /// Where the button goes back to.
+    var title: String = "Menu"
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.left")
-                Text("Menu")
+                Text(title)
             }
             .font(.system(size: 13))
             .foregroundStyle(Theme.primaryText)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Back to menu")
+        .accessibilityLabel("Back to \(title.lowercased())")
     }
 }
 

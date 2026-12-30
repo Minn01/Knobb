@@ -56,8 +56,8 @@ enum KnownCallApps {
         "ru.keepcoder.Telegram",             // Telegram (Mac app)
         "com.tdesktop.Telegram",             // Telegram Desktop
         "org.whispersystems.signal-desktop", // Signal
-        "com.viber.osx",                     // Viber (unverified)
-        "jp.naver.line.mac",                 // LINE (unverified)
+        "com.viber.osx",                     // Viber
+        "jp.naver.line.mac",                 // LINE
         "com.tencent.xinWeChat",             // WeChat
         "im.riot.app",                       // Element (unverified)
         "com.facebook.archon",               // Messenger (unverified)

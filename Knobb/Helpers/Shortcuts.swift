@@ -24,6 +24,15 @@ enum VolumeStep {
     }
 }
 
+/// Reads a typed percentage: "12.5", "12,5" and "50%" all work. Nil for anything that isn't a number from 0 up.
+nonisolated enum PercentInput {
+    static func parse(_ text: String) -> Double? {
+        let cleaned = text.filter { !$0.isWhitespace && $0 != "%" }.replacingOccurrences(of: ",", with: ".")
+        guard cleaned.allSatisfy({ $0.isNumber || $0 == "." }), let value = Double(cleaned) else { return nil }
+        return value
+    }
+}
+
 /// Listens for the global shortcuts and acts on the store.
 final class ShortcutController {
     private unowned let store: AppVolumeStore

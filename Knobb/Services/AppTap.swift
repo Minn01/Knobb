@@ -9,6 +9,14 @@ nonisolated struct TapState {
     var currentGain: Float
     var tapChannels: Int32 = 2
     var tapInterleaved: UInt32 = 1
+    /// Peak limiter gain, 1 = not limiting. Only the callback touches it.
+    var limiterGain: Float = 1
+    /// Per-sample step back toward 1 after limiting (set from the sample rate).
+    var limiterRelease: Float = 0.0001
+    /// Running totals of what was written (after gain and limiting), for measuring the call duck.
+    /// Only ever grow; the main thread reads them and diffs against its last reading.
+    var sentSumSquares: Double = 0
+    var sentFrames: UInt64 = 0
 }
 
 /// One process tap for one app: tap (mutes the original) -> private aggregate device -> IOProc that
@@ -23,6 +31,11 @@ nonisolated final class AppTap {
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
+    /// Silences the app while this tap is suspended. The main tap only mutes while it is being read.
+    private var holdTapID = AudioObjectID(kAudioObjectUnknown)
+    /// True while the app is paused: it stays silenced, but no audio device is kept running (which would
+    /// stop the Mac from sleeping).
+    var isSuspended: Bool { holdTapID != kAudioObjectUnknown }
 
     /// Fails (and leaves nothing behind) if any step fails, so an app is never left muted without a tap.
     init?(appID: String, name: String, processObjectIDs: [AudioObjectID], gain: Float, outputUID: String) {
@@ -51,6 +64,8 @@ nonisolated final class AppTap {
         }
         state.pointee.tapChannels = Int32(format.mChannelsPerFrame)
         state.pointee.tapInterleaved = format.mFormatFlags & kAudioFormatFlagIsNonInterleaved == 0 ? 1 : 0
+        let sampleRate = format.mSampleRate > 0 ? format.mSampleRate : 48_000
+        state.pointee.limiterRelease = Float(1 - exp(-1 / (Self.limiterReleaseSeconds * sampleRate)))
 
         let aggregate: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Knobb – \(name)",
@@ -69,8 +84,13 @@ nonisolated final class AppTap {
                                 "Create aggregate device"),
               AudioHelper.check(AudioDeviceCreateIOProcIDWithBlock(&ioProcID, aggregateID, nil,
                                                                    Self.makeIOBlock(state: state)),
-                                "Create IOProc"),
-              AudioHelper.check(AudioDeviceStart(aggregateID, ioProcID), "Start aggregate device") else {
+                                "Create IOProc") else {
+            stop()
+            return nil
+        }
+        AudioHelper.disableNonTapInputs(of: aggregateID, ioProc: ioProcID,
+                                        tapStreams: state.pointee.tapInterleaved != 0 ? 1 : Int(state.pointee.tapChannels))
+        guard AudioHelper.check(AudioDeviceStart(aggregateID, ioProcID), "Start aggregate device") else {
             stop()
             return nil
         }
@@ -84,6 +104,49 @@ nonisolated final class AppTap {
     /// Smoothly moves to a new gain. 0 is muted.
     func setGain(_ gain: Float) {
         state.pointee.targetGain = gain
+    }
+
+    /// Energy (sum of squared samples, all channels) and frames written so far. Both only grow.
+    /// Read without a lock: a reading can be one buffer stale, which the duck monitor smooths out.
+    var sentTotals: (sumSquares: Double, frames: UInt64) {
+        (state.pointee.sentSumSquares, state.pointee.sentFrames)
+    }
+
+    /// For an app that paused: keeps it silenced without playing anything, so it can't come back at full
+    /// volume before Knobb notices. Returns false (and changes nothing) if that isn't possible.
+    func suspend() -> Bool {
+        guard !isSuspended else { return true }
+        // Silence the app with a second tap first, then stop reading the main one. The other way round
+        // would let the app through.
+        let description = CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
+        description.name = "Knobb – paused"
+        description.muteBehavior = .muted
+        description.isPrivate = true
+        guard AudioHelper.check(AudioHardwareCreateProcessTap(description, &holdTapID), "Create hold tap") else {
+            holdTapID = AudioObjectID(kAudioObjectUnknown)
+            return false
+        }
+        guard AudioHelper.check(AudioDeviceStop(aggregateID, ioProcID), "Suspend aggregate device") else {
+            releaseHold()
+            return false
+        }
+        return true
+    }
+
+    /// Starts playing again after `suspend`. If it returns false the tap is still silent and must be replaced.
+    func resume() -> Bool {
+        guard isSuspended else { return true }
+        guard AudioHelper.check(AudioDeviceStart(aggregateID, ioProcID), "Resume aggregate device") else {
+            return false
+        }
+        releaseHold()
+        return true
+    }
+
+    private func releaseHold() {
+        guard holdTapID != kAudioObjectUnknown else { return }
+        AudioHelper.check(AudioHardwareDestroyProcessTap(holdTapID), "Destroy hold tap")
+        holdTapID = AudioObjectID(kAudioObjectUnknown)
     }
 
     /// Safe to call more than once, and after a partly failed init.
@@ -101,6 +164,7 @@ nonisolated final class AppTap {
             AudioHelper.check(AudioHardwareDestroyProcessTap(tapID), "Destroy process tap")
             tapID = AudioObjectID(kAudioObjectUnknown)
         }
+        releaseHold()
     }
 
     // MARK: Real-time rendering
@@ -144,6 +208,10 @@ nonisolated final class AppTap {
         let startGain = state.pointee.currentGain
         let targetGain = state.pointee.targetGain
         let step = (targetGain - startGain) / Float(frames)
+        let release = state.pointee.limiterRelease
+        var limiter = state.pointee.limiterGain
+        var sumSquares: Float = 0
+        var gain = startGain
 
         // Stereo out: channel 0 and 1 get left and right. A mono tap feeds both. Extra output channels stay silent.
         // Mono out: average every tap channel into the single output channel instead of dropping the right one.
@@ -151,7 +219,6 @@ nonisolated final class AppTap {
             guard let outData = outList[0].mData else { return }
             let outBase = outData.assumingMemoryBound(to: Float.self)
             let scale = 1 / Float(tapChannels)
-            var gain = startGain
             for f in 0..<frames {
                 var sum: Float = 0
                 for ch in 0..<tapChannels {
@@ -159,36 +226,60 @@ nonisolated final class AppTap {
                     let inBase = inData.assumingMemoryBound(to: Float.self)
                     sum += inInterleaved ? inBase[f * tapChannels + ch] : inBase[f]
                 }
-                outBase[f] = softClip(sum * scale * gain)
+                let x = sum * scale * gain
+                limiter = nextLimiterGain(limiter, peak: abs(x), release: release)
+                let y = softClip(x * limiter)
+                outBase[f] = y
+                sumSquares += y * y
                 gain += step
             }
-            state.pointee.currentGain = targetGain
-            return
-        }
-
-        let mapped = min(outChannels, max(tapChannels, 2))
-        for c in 0..<mapped {
-            let src = tapChannels == 1 ? 0 : min(c, tapChannels - 1)
-            guard let inData = inList[inInterleaved ? inStart : inStart + src].mData,
-                  let outData = outList[outInterleaved ? 0 : c].mData else { continue }
-            let inBase = inData.assumingMemoryBound(to: Float.self)
-            let outBase = outData.assumingMemoryBound(to: Float.self)
-            let inOffset = inInterleaved ? src : 0
+        } else {
+            let mapped = min(outChannels, max(tapChannels, 2))
             let inStride = inInterleaved ? tapChannels : 1
-            let outOffset = outInterleaved ? c : 0
             let outStride = outInterleaved ? outChannels : 1
-
-            var gain = startGain
             for f in 0..<frames {
-                let x = inBase[inOffset + f * inStride]
-                outBase[outOffset + f * outStride] = softClip(x * gain)
+                // First pass: the frame's peak across channels, so every channel is limited by the same amount
+                // and the stereo image doesn't shift.
+                var peak: Float = 0
+                for c in 0..<mapped {
+                    let src = tapChannels == 1 ? 0 : min(c, tapChannels - 1)
+                    guard let inData = inList[inInterleaved ? inStart : inStart + src].mData else { continue }
+                    let x = inData.assumingMemoryBound(to: Float.self)[(inInterleaved ? src : 0) + f * inStride]
+                    peak = max(peak, abs(x * gain))
+                }
+                limiter = nextLimiterGain(limiter, peak: peak, release: release)
+                let frameGain = gain * limiter
+                for c in 0..<mapped {
+                    let src = tapChannels == 1 ? 0 : min(c, tapChannels - 1)
+                    guard let inData = inList[inInterleaved ? inStart : inStart + src].mData,
+                          let outData = outList[outInterleaved ? 0 : c].mData else { continue }
+                    let x = inData.assumingMemoryBound(to: Float.self)[(inInterleaved ? src : 0) + f * inStride]
+                    let y = softClip(x * frameGain)
+                    outData.assumingMemoryBound(to: Float.self)[(outInterleaved ? c : 0) + f * outStride] = y
+                    sumSquares += y * y
+                }
                 gain += step
             }
         }
         state.pointee.currentGain = targetGain
+        state.pointee.limiterGain = limiter
+        state.pointee.sentSumSquares += Double(sumSquares)
+        state.pointee.sentFrames += UInt64(frames)
     }
 
-    /// Leaves samples up to 0.9 alone and bends louder ones smoothly toward 1.0, so boost never exceeds full scale.
+    /// Limits peaks to just under full scale. Clamps down at once on a peak that would be too loud, then
+    /// recovers over `limiterReleaseSeconds`. Lowering the whole signal briefly keeps loud boosted audio
+    /// clean, where clipping each sample would distort it.
+    private static let limiterThreshold: Float = 0.89 // about -1 dBFS
+    private static let limiterReleaseSeconds = 0.15
+
+    @inline(__always)
+    private static func nextLimiterGain(_ current: Float, peak: Float, release: Float) -> Float {
+        let wanted = peak > limiterThreshold ? limiterThreshold / peak : 1
+        return wanted < current ? wanted : current + (wanted - current) * release
+    }
+
+    /// Safety net after the limiter: leaves samples up to 0.9 alone and bends louder ones smoothly toward 1.0.
     @inline(__always)
     private static func softClip(_ x: Float) -> Float {
         let a = abs(x)

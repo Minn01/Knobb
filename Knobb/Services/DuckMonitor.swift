@@ -122,6 +122,8 @@ final class DuckMonitor {
     private static let stableSpreadDB = 6.0
     /// After a call starts, macOS fades, drops out and overshoots for about half a second. Wait this long.
     private static let settleSeconds = 1.0
+    /// After a call ends, macOS takes a moment to raise the audio again. No offset is learned until then.
+    private static let learnDelay: TimeInterval = 3
     private static let maxDuckDB = 40.0
     /// A measured offset outside this range is treated as a bad reading.
     private static let offsetRange = -6.0...20.0
@@ -141,6 +143,9 @@ final class DuckMonitor {
         let meter: OwnOutputMeter
         var lastArrived: (sumSquares: Double, frames: UInt64)
         var windows: [Window] = []
+        /// Offset readings since the last microphone check. Only used once the next check confirms there
+        /// was no call, because a call can be up to a second old before it's noticed.
+        var pendingOffsets: [Double] = []
         /// The duck being made up for right now.
         var boostDB = 0.0
         /// False until a settled reading arrives in this call.
@@ -167,6 +172,7 @@ final class DuckMonitor {
     /// which needs the microphone, so without this nothing is ducked.
     private var micInUse = false
     private var micInUseSince: Date?
+    private var micIdleSince: Date?
     private var scannedMicInUse = false
     private var lastMicCheck = Date.distantPast
 
@@ -198,6 +204,7 @@ final class DuckMonitor {
         }
         guard !byDevice.isEmpty else {
             lastSent = [:]
+            if micInUse { micIdleSince = Date() }
             micInUse = false
             micInUseSince = nil
             saveOffsetsIfNeeded()
@@ -261,9 +268,8 @@ final class DuckMonitor {
             // No call, so nothing is ducked: the whole difference is the device's constant offset.
             device.boostDB = 0
             device.hasReading = false
-            if let longDB, Self.offsetRange.contains(longDB) {
-                offsets[uid] = offsets[uid].map { $0 + (longDB - $0) * 0.1 } ?? longDB
-            }
+            let isClear = micIdleSince.map { now.timeIntervalSince($0) >= Self.learnDelay } ?? true
+            if isClear, let longDB, Self.offsetRange.contains(longDB) { device.pendingOffsets.append(longDB) }
             return
         }
         guard let offset = offsets[uid] else { return }
@@ -300,16 +306,30 @@ final class DuckMonitor {
             scannedMicInUse = AudioHelper.processObjectIDs().contains { object in
                 AudioHelper.isRunningInput(object) && AudioHelper.pid(of: object) != ownPID
             }
+            if !scannedMicInUse, !anyAppOnCall { learnPendingOffsets() }
         }
         // An app Knobb already knows is on a call counts at once, without waiting for the next scan.
         let inUse = scannedMicInUse || anyAppOnCall
         if inUse != micInUse {
             micInUse = inUse
             micInUseSince = inUse ? now : nil
+            micIdleSince = inUse ? nil : now
             for device in devices.values {
+                // Readings from before the change would mix ducked and normal audio.
+                device.windows = []
+                device.pendingOffsets = []
                 device.hasReading = false
                 device.boostDB = 0
             }
+        }
+    }
+
+    private func learnPendingOffsets() {
+        for (uid, device) in devices {
+            for reading in device.pendingOffsets {
+                offsets[uid] = offsets[uid].map { $0 + (reading - $0) * 0.1 } ?? reading
+            }
+            device.pendingOffsets = []
         }
     }
 

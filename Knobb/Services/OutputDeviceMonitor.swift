@@ -50,10 +50,19 @@ final class OutputDeviceMonitor {
     @ObservationIgnored var onChange: (() -> Void)?
 
     @ObservationIgnored private var listener: AudioObjectPropertyListenerBlock?
+    /// What was last reported. Object IDs are included because a device that was unplugged and came back
+    /// quickly has the same UID but is a new object.
+    private struct Snapshot: Equatable {
+        var deviceIDs: [AudioObjectID] = []
+        var defaultOutput: AudioObjectID?
+    }
+    @ObservationIgnored private var lastSnapshot = Snapshot()
     private static let selectors = [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice]
 
     init() {
-        devices = Self.readDevices()
+        let found = Self.readDevices()
+        devices = found.map(\.device)
+        lastSnapshot = Snapshot(deviceIDs: found.map(\.id), defaultOutput: AudioHelper.defaultOutputDevice())
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.refresh() }
         listener = block
         for selector in Self.selectors {
@@ -69,14 +78,19 @@ final class OutputDeviceMonitor {
     }
 
     private func refresh() {
-        let fresh = Self.readDevices()
+        let found = Self.readDevices()
+        let fresh = found.map(\.device)
+        let snapshot = Snapshot(deviceIDs: found.map(\.id), defaultOutput: AudioHelper.defaultOutputDevice())
+        // Knobb's own tap devices also set off the listener. They aren't in the list, so nothing changed.
+        guard fresh != devices || snapshot != lastSnapshot else { return }
+        lastSnapshot = snapshot
         if fresh != devices { devices = fresh }
         onChange?()
     }
 
     // MARK: Reading
 
-    private static func readDevices() -> [OutputDevice] {
+    private static func readDevices() -> [(id: AudioObjectID, device: OutputDevice)] {
         var addr = AudioHelper.address(kAudioHardwarePropertyDevices)
         var size: UInt32 = 0
         let system = AudioObjectID(kAudioObjectSystemObject)
@@ -94,7 +108,7 @@ final class OutputDeviceMonitor {
                   let uid = AudioHelper.deviceUID(id),
                   !uid.hasPrefix("com.knobb."),
                   let name = deviceName(id) else { return nil }
-            return OutputDevice(uid: uid, name: name, transport: transport)
+            return (id, OutputDevice(uid: uid, name: name, transport: transport))
         }
     }
 

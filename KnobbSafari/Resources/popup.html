@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <section id="site" hidden>
+    <h1 id="site-name"></h1>
+    <div class="row" id="volume-row">
+      <button id="mute" type="button"></button>
+      <input id="volume" type="range" min="0" max="100" step="1" aria-label="Website volume">
+      <output id="percent" for="volume"></output>
+    </div>
+    <p id="blocked" hidden>Allow Knobb on this website, then reload the page to change its volume.</p>
+  </section>
+  <section>
+    <h2>Scenes</h2>
+    <div id="scenes"></div>
+    <p id="note" hidden></p>
+    <button id="open" type="button" hidden>Open Knobb</button>
+  </section>
+</body>
+</html>

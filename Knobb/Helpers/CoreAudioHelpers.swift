@@ -80,6 +80,19 @@ nonisolated enum AudioHelper {
         return value != 0
     }
 
+    /// The Core Audio process object for a PID. Nil (no error logged) if there is none yet, which is
+    /// normal for Knobb itself until it has started audio.
+    static func processObject(for pid: pid_t) -> AudioObjectID? {
+        var addr = address(kAudioHardwarePropertyTranslatePIDToProcessObject)
+        var input = pid
+        var value = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr,
+                                                UInt32(MemoryLayout<pid_t>.size), &input, &size, &value)
+        guard status == noErr, value != kAudioObjectUnknown else { return nil }
+        return value
+    }
+
     // MARK: Listeners
 
     /// Selector for the process list on the system object.

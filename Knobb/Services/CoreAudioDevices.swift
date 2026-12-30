@@ -61,6 +61,43 @@ nonisolated extension AudioHelper {
         return status == noErr
     }
 
+    // MARK: Taps and aggregates
+
+    private static func inputStreamCount(of device: AudioObjectID) -> Int {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams,
+                                              mScope: kAudioObjectPropertyScopeInput,
+                                              mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(device, &addr, 0, nil, &size) == noErr else { return 0 }
+        return Int(size) / MemoryLayout<AudioObjectID>.size
+    }
+
+    /// An aggregate around a device that also has a microphone (e.g. a USB headset) includes that microphone.
+    /// Knobb only reads the tap, so turn off every other input stream before starting. The tap's streams come
+    /// last, and turned-off streams keep their place in the IOProc's buffer list.
+    static func disableNonTapInputs(of aggregate: AudioObjectID, ioProc: AudioDeviceIOProcID?, tapStreams: Int) {
+        let total = inputStreamCount(of: aggregate)
+        guard let ioProc, total > tapStreams else { return }
+        let onOffset = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn)!
+        let size = onOffset + total * MemoryLayout<UInt32>.stride
+        let raw = UnsafeMutableRawPointer.allocate(
+            byteCount: max(size, MemoryLayout<AudioHardwareIOProcStreamUsage>.size),
+            alignment: MemoryLayout<AudioHardwareIOProcStreamUsage>.alignment)
+        defer { raw.deallocate() }
+        raw.storeBytes(of: unsafeBitCast(ioProc, to: UnsafeMutableRawPointer.self), as: UnsafeMutableRawPointer.self)
+        raw.storeBytes(of: UInt32(total),
+                       toByteOffset: MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mNumberStreams)!,
+                       as: UInt32.self)
+        for i in 0..<total {
+            raw.storeBytes(of: i >= total - tapStreams ? 1 : 0,
+                           toByteOffset: onOffset + i * MemoryLayout<UInt32>.stride, as: UInt32.self)
+        }
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyIOProcStreamUsage,
+                                              mScope: kAudioObjectPropertyScopeInput,
+                                              mElement: kAudioObjectPropertyElementMain)
+        check(AudioObjectSetPropertyData(aggregate, &addr, 0, nil, UInt32(size), raw), "Turn off device inputs")
+    }
+
     // MARK: Output volume
 
     private static func volumeAddress(_ element: UInt32) -> AudioObjectPropertyAddress {
@@ -90,10 +127,11 @@ nonisolated extension AudioHelper {
         return value
     }
 
-    static func setVolume(_ value: Float, of device: AudioObjectID, element: UInt32) {
+    @discardableResult
+    static func setVolume(_ value: Float, of device: AudioObjectID, element: UInt32) -> Bool {
         var addr = volumeAddress(element)
         var v = value
-        check(AudioObjectSetPropertyData(device, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &v),
+        return check(AudioObjectSetPropertyData(device, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &v),
               "Set output volume")
     }
 

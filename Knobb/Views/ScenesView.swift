@@ -15,6 +15,9 @@ struct ScenesView: View {
     @State private var renamingID: UUID?
     /// The pad asking "Delete …?" in its footer.
     @State private var deletingID: UUID?
+    /// Set when "Save current as scene" found an identical scene, to say so instead of saving a copy.
+    @State private var duplicateOf: KnobbScene?
+    @State private var duplicateDismissTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -57,6 +60,14 @@ struct ScenesView: View {
                 }
             }
 
+            if let scene = duplicateOf {
+                DuplicateSceneNotice(name: scene.name,
+                                     onShow: { show(scene) },
+                                     onDismiss: dismissDuplicateNotice)
+                    .padding(.top, 8)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
             Button(action: saveNewScene) {
                 HStack(spacing: 8) {
                     Image(systemName: "plus")
@@ -88,6 +99,18 @@ struct ScenesView: View {
     /// Saves right away as "Scene N" (lowest unused number), unfolds it and starts renaming it.
     private func saveNewScene() {
         finishRename()
+        // Saving the same settings twice would only make a confusing copy: point at the existing one.
+        if let match = store.sceneMatchingCurrentSettings() {
+            withAnimation(.easeInOut(duration: 0.2)) { duplicateOf = match }
+            duplicateDismissTask?.cancel()
+            duplicateDismissTask = Task {
+                try? await Task.sleep(for: .seconds(6))
+                guard !Task.isCancelled else { return }
+                dismissDuplicateNotice()
+            }
+            return
+        }
+        dismissDuplicateNotice()
         let used = Set(store.scenes.map(\.name))
         let number = (1...).first { !used.contains("Scene \($0)") } ?? 1
         let scene = store.saveScene(named: "Scene \(number)")
@@ -97,6 +120,68 @@ struct ScenesView: View {
             expandedID = scene.id
         }
         renamingID = scene.id
+    }
+
+    /// Unfolds the matching scene so it's easy to find.
+    private func show(_ scene: KnobbScene) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            pickingIconID = nil
+            deletingID = nil
+            expandedID = scene.id
+        }
+        dismissDuplicateNotice()
+    }
+
+    private func dismissDuplicateNotice() {
+        duplicateDismissTask?.cancel()
+        duplicateDismissTask = nil
+        guard duplicateOf != nil else { return }
+        withAnimation(.easeInOut(duration: 0.2)) { duplicateOf = nil }
+    }
+}
+
+/// Shown instead of saving when the current settings already match a scene.
+private struct DuplicateSceneNotice: View {
+    let name: String
+    var onShow: () -> Void
+    var onDismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "square.on.square")
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.accent)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Already saved as \"\(name)\"")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                Text("Your volumes match this scene exactly. Change something first to save a new one.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Show scene", action: onShow)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .padding(.top, 3)
+            }
+            Spacer(minLength: 0)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.secondaryText)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(12)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border))
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -116,7 +201,8 @@ private struct ScenePad: View {
     private var isPickingIcon: Bool { pickingIconID == scene.id }
     private var isExpanded: Bool { (pickingIconID ?? expandedID) == scene.id }
     private var isRenaming: Bool { renamingID == scene.id }
-    private var foreground: Color { isActive ? Theme.onAccent : Theme.primaryText }
+    /// White on the orange header of the active pad.
+    private var foreground: Color { isActive ? .white : Theme.primaryText }
 
     /// Apps sorted by name, so rows don't jump around while a slider moves.
     private var appIDs: [String] {
@@ -131,7 +217,10 @@ private struct ScenePad: View {
             if isExpanded {
                 VStack(spacing: 0) {
                     if isPickingIcon { iconGrid } else { appList }
-                    if !isPickingIcon { footer }
+                    if !isPickingIcon {
+                        WebsiteList(store: store, scene: scene)
+                        footer
+                    }
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -164,29 +253,35 @@ private struct ScenePad: View {
             Group {
                 if isRenaming {
                     InlineNameField(text: scene.name, font: .systemFont(ofSize: 15, weight: .medium),
+                                    textColor: NSColor(foreground),
                                     onCommit: commitRename, onCancel: { renamingID = nil })
                         .frame(height: 22)
                         .padding(.leading, 7)
                         .padding(.trailing, 18)
                 } else {
-                    Button(action: tapHeader) {
-                        HStack(spacing: 8) {
-                            Text(scene.name)
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(foreground)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                            if !isExpanded { levelBars }
-                        }
-                        .padding(.leading, 7)
-                        .padding(.trailing, 18)
-                        .frame(maxHeight: .infinity)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 8) {
+                        Text(scene.name)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(foreground)
+                            .lineLimit(1)
+                            // Double-click the name to rename it in place.
+                            .onTapGesture(count: 2, perform: startRename)
+                            .help("Double-click to rename")
+                        Spacer(minLength: 0)
+                        if !isExpanded { levelBars }
                     }
-                    .buttonStyle(.plain)
+                    .padding(.leading, 7)
+                    .padding(.trailing, 18)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: tapHeader)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(scene.name) scene")
                     .accessibilityValue(isActive ? "Active" : "")
                     .accessibilityHint(isActive ? "Folds or unfolds the scene" : "Applies the scene")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction(.default, tapHeader)
+                    .accessibilityAction(named: "Rename", startRename)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -287,7 +382,6 @@ private struct ScenePad: View {
                 HStack(spacing: 14) {
                     AddAppMenu(store: store, sceneID: scene.id, sceneName: scene.name)
                     Spacer(minLength: 0)
-                    Button("Rename", action: startRename)
                     Button("Delete", action: askDelete)
                 }
             }
@@ -523,6 +617,126 @@ private struct PadAppRow: View {
     }
 }
 
+/// "Turns on for": websites that switch the scene on while they're in front in Safari.
+private struct WebsiteList: View {
+    var store: AppVolumeStore
+    let scene: KnobbScene
+
+    @State private var isAdding = false
+    @State private var problem: String?
+
+    private var sites: [String] { scene.websites ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(sites.isEmpty ? "Turn on for a website in Safari" : "Turns on in Safari for")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.secondaryText)
+
+            WrapLayout(spacing: 6) {
+                ForEach(sites, id: \.self) { site in
+                    HStack(spacing: 5) {
+                        Text(site).lineLimit(1).truncationMode(.middle)
+                        Button { store.removeWebsite(site, from: scene.id) } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(Theme.secondaryText)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Remove \(site)")
+                    }
+                    .foregroundStyle(Theme.primaryText)
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(Theme.line, in: Capsule())
+                }
+                if isAdding {
+                    InlineNameField(text: "", font: .systemFont(ofSize: 12), placeholder: "netflix.com",
+                                    onCommit: add, onCancel: { isAdding = false })
+                        .frame(width: 120, height: 16)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .overlay(Capsule().strokeBorder(Theme.accent))
+                        .accessibilityLabel("Website address")
+                } else {
+                    Button { problem = nil; isAdding = true } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
+                            Text("Add website")
+                        }
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(height: 24)
+                        .contentShape(Rectangle())
+                    }
+                }
+            }
+            .font(.system(size: 12))
+            .buttonStyle(.plain)
+
+            if let problem {
+                Text(problem)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.accent)
+            }
+            if !sites.isEmpty, store.siteMonitor.access == .denied {
+                HStack(spacing: 8) {
+                    Text("Allow Knobb to control Safari under Automation.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.accent)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    PillButton(title: "Open", label: "Open Automation settings",
+                               action: { SafariSiteMonitor.openAccessSettings() })
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+    }
+
+    private func add(_ text: String) {
+        isAdding = false
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        problem = store.addWebsite(text, to: scene.id) ? nil : "That doesn't look like a website address."
+    }
+}
+
+/// Lays views out left to right and wraps to a new line when they don't fit.
+private struct WrapLayout: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let frames = frames(in: width, subviews: subviews)
+        return CGSize(width: width.isFinite ? width : frames.map(\.maxX).max() ?? 0,
+                      height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(in: bounds.width, subviews: subviews)) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(in width: CGFloat, subviews: Subviews) -> [CGRect] {
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0
+        return subviews.map { view in
+            var size = view.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            defer { x += size.width + spacing; lineHeight = max(lineHeight, size.height) }
+            return CGRect(origin: CGPoint(x: x, y: y), size: size)
+        }
+    }
+}
+
 /// "+ Add app": apps Knobb knows about (playing, pinned, saved, or in another scene), or any installed
 /// app picked from Applications. New apps start at 100%.
 private struct AddAppMenu: View {
@@ -583,6 +797,8 @@ struct InlineNameField: NSViewRepresentable {
     let text: String
     var font: NSFont = .systemFont(ofSize: 14, weight: .semibold)
     var alignment: NSTextAlignment = .left
+    var textColor = NSColor(Theme.primaryText)
+    var placeholder: String? = nil
     var onCommit: (String) -> Void
     var onCancel: () -> Void
 
@@ -596,7 +812,8 @@ struct InlineNameField: NSViewRepresentable {
         field.focusRingType = .none
         field.font = font
         field.alignment = alignment
-        field.textColor = NSColor(Theme.primaryText)
+        field.textColor = textColor
+        field.placeholderString = placeholder
         field.lineBreakMode = .byTruncatingTail
         field.cell?.usesSingleLineMode = true
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)

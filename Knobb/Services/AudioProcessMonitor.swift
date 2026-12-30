@@ -174,6 +174,18 @@ final class AudioProcessMonitor {
             if let match { return match }
         }
 
+        // Safari (and any app using WebKit) plays page audio from a WebKit XPC helper, e.g.
+        // com.apple.WebKit.GPU. Its parent is launchd and its bundle ID doesn't start with the app's,
+        // so neither check above finds the app. WebKit names the helper after the app it serves
+        // ("Safari Graphics and Media"), so match on that, preferring the longest app name.
+        if bundleID?.hasPrefix("com.apple.WebKit.") == true,
+           let helperName = NSRunningApplication(processIdentifier: pid)?.localizedName {
+            let match = regularApps
+                .filter { app in app.localizedName.map { helperName.hasPrefix($0 + " ") } ?? false }
+                .max { ($0.localizedName?.count ?? 0) < ($1.localizedName?.count ?? 0) }
+            if let match { return match }
+        }
+
         var current = pid
         for _ in 0..<12 {
             guard let parent = AudioHelper.parentPID(of: current), parent > 1 else { break }
